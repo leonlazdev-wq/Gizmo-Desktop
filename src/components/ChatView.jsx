@@ -25,6 +25,7 @@ import {
   Brain,
 } from "@phosphor-icons/react";
 import GizmoLogo from "./GizmoLogo";
+import { modelRecoveryFor } from "../lib/model-recovery.mjs";
 
 marked.setOptions({ breaks: true, gfm: true });
 
@@ -461,6 +462,51 @@ const WORK_STARTERS = [
   { label: "Quick analysis", prompt: "Summarize key trade-offs between SQLite, DuckDB, and Postgres" },
 ];
 
+function ModelRecovery({ recovery, onLoadModel, onContinue }) {
+  const [loading, setLoading] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const [error, setError] = useState("");
+
+  const load = async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const result = await onLoadModel?.(recovery.model);
+      if (result?.error) setError(result.error);
+      else if (result?.loadedModel) setLoaded(true);
+    } catch (err) {
+      setError(err.message || "Model loading failed.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="mt-2 space-y-2">
+      {loaded ? (
+        <p className="text-[12px] text-emerald-400">Model loaded. Continue when ready.</p>
+      ) : (
+        <>
+          <button type="button" disabled={loading} onClick={load}
+            className="gizmo-btn accent-soft rounded-lg border px-3 py-1.5 text-[12px] disabled:opacity-60">
+            {loading ? "Loading model..." : "Load selected model"}
+          </button>
+          <p className="text-[12px]" style={{ color: "var(--text-muted)" }}>
+            You can also choose another model in the model picker.
+          </p>
+        </>
+      )}
+      {error && <p className="text-[12px] text-rose-300">{error}</p>}
+      {loaded && (
+        <button type="button" onClick={onContinue}
+          className="gizmo-btn accent-soft rounded-lg border px-3 py-1.5 text-[12px]">
+          Continue work
+        </button>
+      )}
+    </div>
+  );
+}
+
 export default function ChatView({
   mode,
   messages,
@@ -473,6 +519,7 @@ export default function ChatView({
   onOpenInspectorTab,
   busy,
   onQuickPrompt,
+  onLoadModel,
   reducedMotion,
 }) {
   const bottomRef = useRef(null);
@@ -549,7 +596,9 @@ export default function ChatView({
   return (
     <div className="flex-1 overflow-y-auto px-6 py-6">
       <div className="mx-auto max-w-3xl space-y-6">
-        {messages.map((msg, i) => (
+        {messages.map((msg, i) => {
+          const recovery = modelRecoveryFor(msg);
+          return (
           <motion.div
             key={msg.id || i}
             initial={reducedMotion ? false : { opacity: 0, y: 6 }}
@@ -662,11 +711,23 @@ export default function ChatView({
                   <div
                     className="gizmo-prose"
                     dangerouslySetInnerHTML={{
-                      __html: marked.parse(sanitizeAssistantMarkdown(msg.content)),
+                      __html: marked.parse(sanitizeAssistantMarkdown(
+                        recovery && !msg.modelRecovery
+                          ? "The selected local model is no longer loaded on the Gizmo server. " +
+                            "Load it again or choose another model."
+                          : msg.content,
+                      )),
                     }}
                   />
                 )}
-                {msg.stopReason && i === messages.length - 1 && !busy && (
+                {recovery && i === messages.length - 1 && !busy && (
+                  <ModelRecovery recovery={recovery} onLoadModel={onLoadModel}
+                    onContinue={() => onQuickPrompt?.(
+                      "Continue the previous task from the current state. Inspect completed tool actions and " +
+                      "avoid repeating completed changes, then finish and verify the remaining work."
+                    )} />
+                )}
+                {msg.stopReason && !recovery && i === messages.length - 1 && !busy && (
                   <button type="button" className="gizmo-btn accent-soft mt-2 rounded-lg border px-3 py-1.5 text-[12px]"
                     onClick={() => onQuickPrompt?.(
                       "Continue the previous task from the current state. Inspect the completed tool actions and workspace as needed. " +
@@ -678,7 +739,8 @@ export default function ChatView({
               </div>
             )}
           </motion.div>
-        ))}
+          );
+        })}
 
         {busy && (
           <div className="space-y-2">

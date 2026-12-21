@@ -55,6 +55,14 @@ On Wayland, allow the desktop sharing prompt when using Skydive.
 If the app fails to start, check `~/.local/state/gizmo-desktop/launch.log` or run
 `npm run start:fg` to see startup output in the terminal.
 
+### Recover a selected Home PC model
+
+If Gizmo reports that the selected local model is no longer loaded, use
+**Load selected model** in the chat. Confirm the shared server model change,
+wait for loading to finish, then select **Continue work**. Loading can replace
+the model currently serving other users. You can also select a different model
+in the model picker. Server permissions and available memory still apply.
+
 ### Update and launch on Linux
 
 Close Gizmo Desktop first, then run the updater from your cloned directory.

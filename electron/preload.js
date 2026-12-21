@@ -17,6 +17,7 @@ contextBridge.exposeInMainWorld("gizmo", {
 
   // Models & Auth
   discoverModels: (override) => ipcRenderer.invoke("models:discover", override),
+  loadGizmoLocalModel: (model) => ipcRenderer.invoke("gizmo:loadLocalModel", model),
   loginGizmo: (payload) => ipcRenderer.invoke("gizmo:login", payload),
   logoutGizmo: () => ipcRenderer.invoke("gizmo:logout"),
   checkAuth: () => ipcRenderer.invoke("gizmo:checkAuth"),

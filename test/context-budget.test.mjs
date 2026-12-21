@@ -91,3 +91,15 @@ test("long agent turns notify once and retain the latest tool result", async () 
     assert.equal(events.filter((event) => event.type === "context_compacted").length, 1);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+test("compaction removes native metadata from clipped tool exchanges", () => {
+  const assistant = { role: "assistant", content: "A".repeat(30000), nativeResponse: { calls: [{ id: "call" }] } };
+  const result = { role: "user", content: "R".repeat(30000), toolResults: [{ id: "call", content: "result" }] };
+  const messages = [{ role: "system", content: "Rules" }, { role: "user", content: "Task" }, assistant, result];
+  assert.equal(compactAgentMessages(messages, { turnStart: 1, maxChars: 100000 }).messages[2], assistant);
+  const compacted = compactAgentMessages(messages, { turnStart: 1, maxChars: 24000 });
+  assert.equal(compacted.compacted, true);
+  assert.equal(compacted.messages[2].nativeResponse, undefined);
+  assert.equal(compacted.messages[3].toolResults, undefined);
+  assert.match(compacted.messages[3].content, /condensed/);
+});

@@ -31,6 +31,7 @@ const {
   checkGizmoAuth,
   syncKeysToGizmoWeb,
   discoverModels,
+  loadGizmoLocalModel,
   cleanBaseUrl,
   gizmoHeaders,
 } = require("./provider-client");
@@ -490,6 +491,29 @@ ipcMain.handle("gizmo:checkAuth", async () => {
 ipcMain.handle("gizmo:syncKeys", async () => {
   const settings = loadSettings();
   return syncKeysToGizmoWeb(settings);
+});
+
+ipcMain.handle("gizmo:loadLocalModel", async (_evt, model) => {
+  const settings = loadSettings();
+  const filename = String(model || "").trim();
+  if (settings.activeProvider !== "gizmo" || settings.activeModel !== `local:${filename}`) {
+    return { error: "Select the original Gizmo local model before loading it." };
+  }
+  const answer = await dialog.showMessageBox(mainWindow, {
+    type: "warning",
+    title: "Load selected Gizmo model",
+    message: `Load ${filename} on the Gizmo server?`,
+    detail: "This can replace the model currently running on the shared server and may interrupt other users.",
+    buttons: ["Cancel", "Load model"],
+    defaultId: 0,
+    cancelId: 0,
+  });
+  if (answer.response !== 1) return { canceled: true };
+  try {
+    return await loadGizmoLocalModel(settings, filename);
+  } catch (error) {
+    return { error: error.message || "Model loading failed." };
+  }
 });
 
 // ── IPC: Chat / Code Mode / Work Mode Agent ──────────────────────────────────

@@ -2,6 +2,7 @@ const { contextBridge } = require("electron");
 const subscribe = () => () => {};
 const agentListeners = new Set();
 let turns = 0;
+let loads = 0;
 const revertRequests = [];
 const settings = {
   mode: "code", activeProvider: "gizmo", activeModel: "auto", effort: "medium", workspacePath: "/fixture/project",
@@ -21,6 +22,8 @@ contextBridge.exposeInMainWorld("gizmo", {
   listSkills: async () => skills,
   checkAuth: async () => ({ authenticated: false, serverOnline: false }),
   discoverModels: async () => ({ groups: [], status: {} }),
+  loadGizmoLocalModel: async () => ++loads === 1
+    ? { error: "Model temporarily unavailable" } : { loadedModel: "fixture.gguf" },
   getGitInfo: async () => ({ isRepo: true, branch: "main" }),
   getGitDiff: async () => ({ ok: true, diff: "" }),
   listWorkspaceFiles: async () => ({ ok: true, entries: [] }),
@@ -43,6 +46,11 @@ contextBridge.exposeInMainWorld("gizmo", {
         emit({ type: "skills_selected", skills: [{ id: "fixture-components", name: "Component Tests", source: "built-in" }] });
         emit({ type: "context_compacted" });
         emit({ type: "done", reply: "The model stopped before finishing.", stopReason: "model_error", toolCalls: [] });
+      } else if (turn === 3) {
+        emit({ type: "done", reply: "The selected local model is no longer loaded.",
+          stopReason: "model_error", modelRecovery: { model: "fixture.gguf", loadedModel: "" }, toolCalls: [] });
+      } else if (turn > 3) {
+        emit({ type: "done", reply: "Recovered model successfully.", toolCalls: [] });
       } else {
         const call = {
           id: "patch-fixture", tool: "apply_patch", status: "done", params: {},

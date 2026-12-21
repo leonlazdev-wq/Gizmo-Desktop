@@ -502,6 +502,7 @@ export default function App() {
               selectedSkills: selectedSkillsRef.current,
               contextCompacted: contextCompactedRef.current,
               stopReason: evt.stopReason || null,
+              modelRecovery: evt.modelRecovery || undefined,
               provider: settings?.activeProvider,
               model: settings?.activeModel,
               effort: settings?.effort,
@@ -947,6 +948,7 @@ export default function App() {
                     onOpenInspectorTab={openInspectorTab}
                     busy={busy}
                     onQuickPrompt={(p) => sendMessage(p)}
+                    onLoadModel={(model) => window.gizmo.loadGizmoLocalModel(model)}
                     reducedMotion={reducedMotion}
                   />
                   <Composer

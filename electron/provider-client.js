@@ -13,6 +13,8 @@
  *    are discovered live from their running servers.
  */
 
+const { declarations, nativeResponse, nativeReply, matchingPair } = require("./native-tools");
+
 const NVIDIA_FREE_TIER_MODELS = [
   { id: "meta/llama-3.3-70b-instruct", label: "Llama 3.3 70B Instruct (NIM Free)", vision: false },
   { id: "nvidia/llama-3.1-nemotron-ultra-253b-v1", label: "Nemotron Ultra 253B (NIM Free)", vision: false },
@@ -983,6 +985,71 @@ function formatOpenAIMessages(messages) {
   });
 }
 
+function formatNativeOpenAI(messages) {
+  const formatted = [];
+  for (let i = 0; i < messages.length; i++) {
+    const pair = matchingPair(messages, i, "openai");
+    if (!pair) {
+      formatted.push(...formatOpenAIMessages([messages[i]]));
+      continue;
+    }
+    formatted.push({ role: "assistant", ...pair.native.replay });
+    for (const result of pair.results) {
+      formatted.push({ role: "tool", tool_call_id: result.id, content: result.content });
+    }
+    i++;
+  }
+  return formatted;
+}
+
+function supportsTextFallback(message) {
+  return /(?:tools?|function (?:calling|declarations?))[^\n]{0,100}(?:not supported|unsupported|not allowed|not available|does not support)/i.test(message) ||
+    /(?:does not support|doesn't support|unsupported)[^\n]{0,100}(?:tools?|function calling)/i.test(message);
+}
+
+async function fetchWithToolFallback(url, options, fallbackOptions, onUnsupported) {
+  const response = await fetch(url, options);
+  if (!fallbackOptions || ![400, 422].includes(response.status)) return response;
+  const message = await response.text();
+  if (supportsTextFallback(message)) {
+    onUnsupported?.();
+    return fetch(url, fallbackOptions);
+  }
+  return new Response(message, { status: response.status, headers: response.headers });
+}
+
+async function* streamEvents(response) {
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() || "";
+      if (done && buffer) lines.push(buffer);
+      for (const raw of lines) {
+        const line = raw.trim();
+        if (!line.startsWith("data:")) continue;
+        const data = line.slice(5).trim();
+        if (!data) continue;
+        if (data === "[DONE]") { yield null; return; }
+        let event;
+        try { event = JSON.parse(data); } catch { throw new Error("The model returned an invalid stream event."); }
+        if (event.error || event.type === "error") {
+          throw new Error("Model stream error: " + (event.error?.message || event.error || event.message || "unknown error"));
+        }
+        yield event;
+      }
+      if (done) return;
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+
 function formatSynthesizedToolCalls(toolCallList) {
   if (!Array.isArray(toolCallList) || !toolCallList.length) return "";
   const parts = [];
@@ -1007,228 +1074,253 @@ function formatSynthesizedToolCalls(toolCallList) {
   return parts.join("\n");
 }
 
-async function streamOpenAICompat({ url, apiKey, model, messages, effort, onToken, onThought, signal }) {
+async function streamOpenAICompat({
+  url, apiKey, model, messages, effort, onToken, onThought, signal,
+  toolSpecs, onNativeResponse, onNativeToolsUnsupported,
+}) {
   const profile = EFFORT_PROFILES[effort] || EFFORT_PROFILES.medium;
   const headers = { "Content-Type": "application/json" };
-  if (apiKey) headers["Authorization"] = `Bearer ${apiKey}`;
-
+  if (apiKey) headers.Authorization = "Bearer " + apiKey;
+  const tools = declarations(toolSpecs);
+  const base = { model, max_tokens: profile.maxTokens, temperature: profile.temperature, stream: true };
   const body = {
-    model,
-    messages: formatOpenAIMessages(messages),
-    max_tokens: profile.maxTokens,
-    temperature: profile.temperature,
-    stream: true,
+    ...base, messages: tools.length ? formatNativeOpenAI(messages) : formatOpenAIMessages(messages),
+    ...(tools.length ? { tools: tools.map((tool) => ({
+      type: "function", function: { name: tool.name, description: tool.description, parameters: tool.schema },
+    })) } : {}),
   };
-
-  const resp = await fetch(url, {
-    method: "POST",
-    headers,
-    body: JSON.stringify(body),
-    signal,
-  });
-
+  const options = (data) => ({ method: "POST", headers, body: JSON.stringify(data), signal });
+  const fallback = tools.length ? options({ ...base, messages: formatOpenAIMessages(messages) }) : null;
+  const resp = await fetchWithToolFallback(url, options(body), fallback, onNativeToolsUnsupported);
   if (!resp.ok) {
     const errText = await resp.text().catch(() => "");
-    throw new Error(`Model "${model}" failed (HTTP ${resp.status}): ${errText.slice(0, 260)}`);
+    throw new Error('Model "' + model + '" failed (HTTP ' + resp.status + '): ' + errText.slice(0, 260));
   }
 
-  const contentType = resp.headers.get("content-type") || "";
-  if (!contentType.includes("text/event-stream")) {
+  const finish = (message) => {
+    const text = typeof message.content === "string" ? message.content : "";
+    if (tools.length && message.tool_calls?.length) {
+      const parsed = nativeResponse("openai", message);
+      onNativeResponse?.(parsed);
+      return nativeReply(parsed);
+    }
+    const calls = formatSynthesizedToolCalls(message.tool_calls);
+    return [text, calls].filter(Boolean).join("\n");
+  };
+  if (!(resp.headers.get("content-type") || "").includes("text/event-stream")) {
     const data = await resp.json();
-    const msg = data?.choices?.[0]?.message || data?.message || {};
-    const reasoning = msg?.reasoning_content || msg?.reasoning || "";
-    if (reasoning && onThought) onThought(String(reasoning));
-    let text = msg?.content || data?.response || "";
-    const nativeCalls = formatSynthesizedToolCalls(msg?.tool_calls);
-    if (nativeCalls) {
-      text = text ? `${text}\n${nativeCalls}` : nativeCalls;
-    }
-    if (text && onToken) onToken(text);
-    return text;
+    const message = data?.choices?.[0]?.message || data?.message || { content: data?.response || "" };
+    const thought = message.reasoning_content || message.reasoning;
+    if (thought) onThought?.(String(thought));
+    if (message.content) onToken?.(String(message.content));
+    return finish(message);
   }
 
-  let full = "";
-  const pendingToolCalls = new Map();
-  const reader = resp.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split(/\r?\n/);
-    buffer = lines.pop() || "";
-    for (const raw of lines) {
-      const line = raw.trim();
-      if (!line.startsWith("data:")) continue;
-      const payload = line.slice(5).trim();
-      if (!payload || payload === "[DONE]") continue;
-      try {
-        const json = JSON.parse(payload);
-        const choiceDelta = json?.choices?.[0]?.delta || {};
-        const thought =
-          choiceDelta?.reasoning_content ??
-          choiceDelta?.reasoning ??
-          json?.thought ??
-          "";
-        if (typeof thought === "string" && thought && onThought) {
-          onThought(thought);
-        }
-        if (Array.isArray(choiceDelta?.tool_calls)) {
-          for (const tc of choiceDelta.tool_calls) {
-            const idx = tc?.index ?? 0;
-            const cur = pendingToolCalls.get(idx) || { name: "", arguments: "" };
-            if (tc?.function?.name) cur.name += tc.function.name;
-            if (tc?.function?.arguments) cur.arguments += tc.function.arguments;
-            pendingToolCalls.set(idx, cur);
-          }
-        }
-        const delta =
-          choiceDelta?.content ??
-          json?.choices?.[0]?.message?.content ??
-          json?.delta ??
-          json?.token ??
-          "";
-        if (delta) {
-          full += delta;
-          if (onToken) onToken(delta);
-        }
-      } catch {
-        // Ignore partial chunk
-      }
+  let content = "";
+  let reasoningContent = "";
+  let complete = false;
+  let finishReason = "";
+  const pending = new Map();
+  for await (const event of streamEvents(resp)) {
+    if (event === null) { complete = true; break; }
+    const choice = event.choices?.[0] || {};
+    const delta = choice.delta || {};
+    if (choice.finish_reason) { complete = true; finishReason = choice.finish_reason; }
+    const thought = delta.reasoning_content ?? delta.reasoning ?? event.thought ?? "";
+    if (typeof thought === "string" && thought) onThought?.(thought);
+    if (typeof delta.reasoning_content === "string") reasoningContent += delta.reasoning_content;
+    for (const part of delta.tool_calls || []) {
+      const index = part.index ?? 0;
+      const call = pending.get(index) || { id: "", type: "function", function: { name: "", arguments: "" } };
+      if (part.id) call.id += part.id;
+      if (part.function?.name) call.function.name += part.function.name;
+      if (part.function?.arguments) call.function.arguments += part.function.arguments;
+      pending.set(index, call);
     }
+    const token = delta.content ?? choice.message?.content ?? event.delta ?? event.token ?? "";
+    if (typeof token === "string" && token) { content += token; onToken?.(token); }
+    if (choice.finish_reason) break;
   }
-  if (pendingToolCalls.size > 0) {
-    const ordered = [...pendingToolCalls.entries()]
-      .sort((a, b) => a[0] - b[0])
-      .map(([, v]) => v);
-    const synthesized = formatSynthesizedToolCalls(ordered);
-    if (synthesized) {
-      full = full ? `${full}\n${synthesized}` : synthesized;
-    }
+  if (pending.size && (!complete || finishReason === "length")) {
+    throw new Error("The model stream ended before its tool call was complete. Please retry.");
   }
-  return full;
+  if (!complete || finishReason === "length") {
+    throw new Error("The model stream ended before completion. Try again or increase the output limit.");
+  }
+  const calls = [...pending.entries()].sort((a, b) => a[0] - b[0]).map(([, call]) => call);
+  return finish({ content, tool_calls: calls, ...(reasoningContent ? { reasoning_content: reasoningContent } : {}) });
 }
 
-async function streamAnthropic({ apiKey, model, messages, effort, onToken, signal }) {
-  const profile = EFFORT_PROFILES[effort] || EFFORT_PROFILES.medium;
-  const sys = messages
-    .filter((m) => m.role === "system")
-    .map((m) => m.content)
-    .join("\n\n");
-  const convo = messages
-    .filter((m) => m.role !== "system")
-    .map((m) => {
-      if (m.imageDataUrl) {
-        const match = m.imageDataUrl.match(/^data:([^;]+);base64,(.+)$/);
-        if (match) {
-          return {
-            role: m.role,
-            content: [
-              {
-                type: "image",
-                source: { type: "base64", media_type: match[1], data: match[2] },
-              },
-              { type: "text", text: String(m.content || "") },
-            ],
-          };
-        }
-      }
-      return { role: m.role, content: String(m.content || "") };
-    });
-
-  const resp = await fetch("https://api.anthropic.com/v1/messages", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-api-key": apiKey,
-      "anthropic-version": "2023-06-01",
-    },
-    body: JSON.stringify({
-      model,
-      system: sys || undefined,
-      messages: convo,
-      max_tokens: profile.maxTokens,
-      stream: true,
-    }),
-    signal,
-  });
-  if (!resp.ok) {
-    const errText = await resp.text().catch(() => "");
-    throw new Error(`Anthropic "${model}" HTTP ${resp.status}: ${errText.slice(0, 240)}`);
-  }
-  let full = "";
-  const reader = resp.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split(/\r?\n/);
-    buffer = lines.pop() || "";
-    for (const line of lines) {
-      if (!line.startsWith("data:")) continue;
-      try {
-        const json = JSON.parse(line.slice(5).trim());
-        if (json.type === "content_block_delta" && json.delta?.text) {
-          full += json.delta.text;
-          if (onToken) onToken(json.delta.text);
-        }
-      } catch {
-        // Ignore
-      }
+function formatAnthropic(messages, native = false) {
+  const formatted = [];
+  for (let i = 0; i < messages.length; i++) {
+    const message = messages[i];
+    if (message.role === "system") continue;
+    const pair = native && matchingPair(messages, i, "anthropic");
+    if (pair) {
+      formatted.push({ role: "assistant", content: pair.native.replay });
+      formatted.push({ role: "user", content: pair.results.map((result) => ({
+        type: "tool_result", tool_use_id: result.id, content: result.content,
+        ...(result.isError ? { is_error: true } : {}),
+      })) });
+      i++;
+      continue;
     }
+    const image = message.imageDataUrl?.match(/^data:([^;]+);base64,(.+)$/);
+    formatted.push({ role: message.role, content: image ? [
+      { type: "image", source: { type: "base64", media_type: image[1], data: image[2] } },
+      { type: "text", text: String(message.content || "") },
+    ] : String(message.content || "") });
   }
-  return full;
+  return formatted;
 }
 
-async function streamGemini({ apiKey, model, messages, effort, onToken, signal }) {
+async function streamAnthropic({
+  apiKey, model, messages, effort, onToken, onThought, signal,
+  toolSpecs, onNativeResponse, onNativeToolsUnsupported,
+}) {
   const profile = EFFORT_PROFILES[effort] || EFFORT_PROFILES.medium;
-  const sys = messages
-    .filter((m) => m.role === "system")
-    .map((m) => m.content)
-    .join("\n\n");
-  const contents = messages
-    .filter((m) => m.role !== "system")
-    .map((m) => {
-      const parts = [{ text: String(m.content || "") }];
-      if (m.imageDataUrl) {
-        const match = m.imageDataUrl.match(/^data:([^;]+);base64,(.+)$/);
-        if (match) {
-          parts.push({ inline_data: { mime_type: match[1], data: match[2] } });
-        }
-      }
-      return { role: m.role === "assistant" ? "model" : "user", parts };
-    });
-
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-    model,
-  )}:generateContent?key=${encodeURIComponent(apiKey)}`;
-  const resp = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      system_instruction: sys ? { parts: [{ text: sys }] } : undefined,
-      contents,
-      generationConfig: {
-        maxOutputTokens: profile.maxTokens,
-        temperature: profile.temperature,
-      },
-    }),
-    signal,
-  });
+  const system = messages.filter((m) => m.role === "system").map((m) => m.content).join("\n\n");
+  const tools = declarations(toolSpecs);
+  const base = { model, system: system || undefined, max_tokens: profile.maxTokens, stream: true };
+  const headers = { "Content-Type": "application/json", "x-api-key": apiKey, "anthropic-version": "2023-06-01" };
+  const options = (data) => ({ method: "POST", headers, body: JSON.stringify(data), signal });
+  const body = {
+    ...base, messages: formatAnthropic(messages, Boolean(tools.length)),
+    ...(tools.length ? { tools: tools.map((tool) => ({
+      name: tool.name, description: tool.description, input_schema: tool.schema,
+    })) } : {}),
+  };
+  const fallback = tools.length ? options({ ...base, messages: formatAnthropic(messages) }) : null;
+  const resp = await fetchWithToolFallback(
+    "https://api.anthropic.com/v1/messages", options(body), fallback, onNativeToolsUnsupported,
+  );
   if (!resp.ok) {
     const errText = await resp.text().catch(() => "");
-    throw new Error(`Gemini "${model}" HTTP ${resp.status}: ${errText.slice(0, 240)}`);
+    throw new Error('Anthropic "' + model + '" HTTP ' + resp.status + ": " + errText.slice(0, 240));
+  }
+  const finish = (blocks) => {
+    const parsed = nativeResponse("anthropic", blocks);
+    if (parsed && tools.length) { onNativeResponse?.(parsed); return nativeReply(parsed); }
+    if (parsed) throw new Error("The model returned an unexpected tool call.");
+    return blocks.filter((block) => block.type === "text").map((block) => block.text || "").join("");
+  };
+  if (!(resp.headers.get("content-type") || "").includes("text/event-stream")) {
+    const data = await resp.json();
+    const blocks = Array.isArray(data.content) ? data.content : [];
+    for (const block of blocks) {
+      if (block.type === "text" && block.text) onToken?.(block.text);
+      if (block.type === "thinking" && block.thinking) onThought?.(block.thinking);
+    }
+    return finish(blocks);
+  }
+  const blocks = new Map();
+  const inputs = new Map();
+  let complete = false;
+  let stopReason = "";
+  for await (const event of streamEvents(resp)) {
+    if (event === null) { complete = true; break; }
+    const index = event.index ?? 0;
+    if (event.type === "content_block_start" && event.content_block) {
+      const block = { ...event.content_block };
+      blocks.set(index, block);
+      if (block.type === "text" && block.text) onToken?.(block.text);
+      if (block.type === "thinking" && block.thinking) onThought?.(block.thinking);
+    }
+    if (event.type === "content_block_delta") {
+      const block = blocks.get(index);
+      if (!block) throw new Error("Anthropic returned a delta without a content block.");
+      const delta = event.delta || {};
+      if (delta.type === "text_delta" || typeof delta.text === "string") {
+        block.text = (block.text || "") + (delta.text || "");
+        if (delta.text) onToken?.(delta.text);
+      }
+      if (delta.type === "input_json_delta") inputs.set(index, (inputs.get(index) || "") + (delta.partial_json || ""));
+      if (delta.type === "thinking_delta") {
+        block.thinking = (block.thinking || "") + (delta.thinking || "");
+        if (delta.thinking) onThought?.(delta.thinking);
+      }
+      if (delta.type === "signature_delta") block.signature = (block.signature || "") + (delta.signature || "");
+    }
+    if (event.type === "message_delta" && event.delta?.stop_reason) stopReason = event.delta.stop_reason;
+    if (event.type === "message_stop") { complete = true; break; }
+  }
+  const ordered = [...blocks.entries()].sort((a, b) => a[0] - b[0]);
+  if (ordered.some(([, block]) => block.type === "tool_use") && (!complete || stopReason === "max_tokens")) {
+    throw new Error("The model stream ended before its tool call was complete. Please retry.");
+  }
+  if (!complete || stopReason === "max_tokens") {
+    throw new Error("The model stream ended before completion. Try again or increase the output limit.");
+  }
+  for (const [index, raw] of inputs) {
+    try { blocks.get(index).input = JSON.parse(raw); }
+    catch { throw new Error("Anthropic returned incomplete tool arguments."); }
+  }
+  return finish(ordered.map(([, block]) => block));
+}
+
+function formatGemini(messages, native = false) {
+  const contents = [];
+  for (let i = 0; i < messages.length; i++) {
+    const message = messages[i];
+    if (message.role === "system") continue;
+    const pair = native && matchingPair(messages, i, "gemini");
+    if (pair) {
+      contents.push({ role: "model", parts: pair.native.replay });
+      contents.push({ role: "user", parts: pair.results.map((result) => ({
+        functionResponse: { name: result.name, ...(result.providerId ? { id: result.providerId } : {}),
+          response: result.isError ? { error: result.content } : { output: result.content } },
+      })) });
+      i++;
+      continue;
+    }
+    const parts = [{ text: String(message.content || "") }];
+    const image = message.imageDataUrl?.match(/^data:([^;]+);base64,(.+)$/);
+    if (image) parts.push({ inlineData: { mimeType: image[1], data: image[2] } });
+    contents.push({ role: message.role === "assistant" ? "model" : "user", parts });
+  }
+  return contents;
+}
+
+async function streamGemini({
+  apiKey, model, messages, effort, onToken, onThought, signal,
+  toolSpecs, onNativeResponse, onNativeToolsUnsupported,
+}) {
+  const profile = EFFORT_PROFILES[effort] || EFFORT_PROFILES.medium;
+  const system = messages.filter((m) => m.role === "system").map((m) => m.content).join("\n\n");
+  const tools = declarations(toolSpecs);
+  const base = {
+    system_instruction: system ? { parts: [{ text: system }] } : undefined,
+    generationConfig: { maxOutputTokens: profile.maxTokens, temperature: profile.temperature },
+  };
+  const body = {
+    ...base, contents: formatGemini(messages, Boolean(tools.length)),
+    ...(tools.length ? { tools: [{ functionDeclarations: tools.map((tool) => ({
+      name: tool.name, description: tool.description, parametersJsonSchema: tool.schema,
+    })) }] } : {}),
+  };
+  const options = (data) => ({
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data), signal,
+  });
+  const fallback = tools.length ? options({ ...base, contents: formatGemini(messages) }) : null;
+  const url = "https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model) +
+    ":generateContent?key=" + encodeURIComponent(apiKey);
+  const resp = await fetchWithToolFallback(url, options(body), fallback, onNativeToolsUnsupported);
+  if (!resp.ok) {
+    const errText = await resp.text().catch(() => "");
+    throw new Error('Gemini "' + model + '" HTTP ' + resp.status + ": " + errText.slice(0, 240));
   }
   const data = await resp.json();
-  const text = (data?.candidates?.[0]?.content?.parts || [])
-    .map((p) => p.text || "")
-    .join("");
-  if (text && onToken) onToken(text);
-  return text;
+  const candidate = data?.candidates?.[0];
+  const parts = candidate?.content?.parts || [];
+  if (candidate?.finishReason === "MALFORMED_FUNCTION_CALL") throw new Error("Gemini returned an invalid tool call.");
+  for (const part of parts) {
+    if (part.text) (part.thought ? onThought : onToken)?.(part.text);
+  }
+  const parsed = nativeResponse("gemini", parts);
+  if (parsed && tools.length) { onNativeResponse?.(parsed); return nativeReply(parsed); }
+  if (parsed) throw new Error("The model returned an unexpected tool call.");
+  return parts.filter((part) => !part.thought).map((part) => part.text || "").join("");
 }
 
 function extractGizmoImages(messages) {
@@ -1419,6 +1511,47 @@ async function streamGizmoChatStream({ base, settings, gizmoProvider, gizmoModel
   return readGizmoResponse(resp, onToken, onThought);
 }
 
+function gizmoModelIdentity(value) {
+  return String(value || "").trim().replace(/^[\"']|[\"']$/g, "").replace(/\\/g, "/")
+    .replace(/\/+$/, "").split("/").pop().toLowerCase();
+}
+
+async function loadGizmoLocalModel(settings, model, { pollIntervalMs = 2000, timeoutMs = 900000 } = {}) {
+  const base = cleanBaseUrl(settings?.gizmoServerUrl);
+  const filename = String(model || "").trim();
+  if (!base || !settings?.gizmoToken || !filename) throw new Error("Select a Gizmo local model first.");
+  const deadline = Date.now() + timeoutMs;
+  const response = await fetch(`${base}/api/models/load`, {
+    method: "POST",
+    headers: gizmoHeaders(settings),
+    body: JSON.stringify({ filename }),
+    signal: AbortSignal.timeout(Math.max(1, Math.min(15000, timeoutMs))),
+  });
+  const start = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(start.error || `Model load failed (HTTP ${response.status}).`);
+
+  while (Date.now() < deadline) {
+    const statusResponse = await fetch(`${base}/api/models/load-status`, {
+      headers: gizmoHeaders(settings),
+      signal: AbortSignal.timeout(Math.max(1, Math.min(15000, deadline - Date.now()))),
+    });
+    const status = await statusResponse.json().catch(() => ({}));
+    if (!statusResponse.ok) throw new Error(status.error || `Model status failed (HTTP ${statusResponse.status}).`);
+    if (!status.loading) {
+      if (status.error) throw new Error(status.error);
+      if (status.healthy && gizmoModelIdentity(status.loaded_model) === gizmoModelIdentity(filename)) {
+        return { loadedModel: status.loaded_model };
+      }
+      throw new Error("The selected model did not become ready. Refresh models and try again.");
+    }
+    if (status.model && gizmoModelIdentity(status.model) !== gizmoModelIdentity(filename)) {
+      throw new Error("A different model is loading on the server. Try again when it finishes.");
+    }
+    await new Promise((resolve) => setTimeout(resolve, Math.min(pollIntervalMs, Math.max(0, deadline - Date.now()))));
+  }
+  throw new Error("Model loading is still in progress. Check the Gizmo server and try again later.");
+}
+
 async function streamGizmoServer({ settings, model, messages, effort, onToken, onThought, signal }) {
   const base = cleanBaseUrl(settings.gizmoServerUrl);
   if (!base) throw new Error("Gizmo server URL is not configured");
@@ -1498,9 +1631,19 @@ async function streamGizmoServer({ settings, model, messages, effort, onToken, o
           base, settings, gizmoProvider, gizmoModel, messages, effort, profile, onToken, onThought, signal,
         });
       }
-      throw new Error(
-        `Gizmo Server error (HTTP ${resp.status}): ${errText.slice(0, 260)}. Check sign-in or select another provider/local model.`,
-      );
+      if (resp.status === 409 && gizmoProvider === "local" && gizmoModel) {
+        let detail;
+        try { detail = JSON.parse(errText); } catch { /* The response may be plain text. */ }
+        if (detail?.code === "cli_model_changed") {
+          const error = new Error(
+            "The selected local model is no longer loaded on the Gizmo server. " +
+            "Your sign-in is still valid. Load the selected model or choose another model.",
+          );
+          error.modelRecovery = { model: gizmoModel, loadedModel: String(detail.loaded_model || "") };
+          throw error;
+        }
+      }
+      throw new Error(`Gizmo Server error (HTTP ${resp.status}): ${errText.slice(0, 260)}`);
     }
 
     try {
@@ -1521,7 +1664,11 @@ async function chatCompletion({
   onToken,
   onThought,
   signal,
+  toolSpecs,
+  onNativeResponse,
+  onNativeToolsUnsupported,
 }) {
+  const toolOptions = { toolSpecs, onNativeResponse, onNativeToolsUnsupported };
   const activeProvider = String(provider || settings.activeProvider || "gizmo").trim().toLowerCase();
   const activeModel = String(model || settings.activeModel || "").trim();
 
@@ -1541,6 +1688,7 @@ async function chatCompletion({
         settings,
         model: activeModel || "auto",
         messages,
+        ...toolOptions,
         effort,
         onToken,
         onThought,
@@ -1557,6 +1705,7 @@ async function chatCompletion({
         apiKey: settings.nvidiaApiKey,
         model: nimModel,
         messages,
+        ...toolOptions,
         effort,
         onToken,
         onThought,
@@ -1568,6 +1717,7 @@ async function chatCompletion({
         url: `${cleanBaseUrl(settings.ollamaUrl)}/v1/chat/completions`,
         model: activeModel,
         messages,
+        ...toolOptions,
         effort,
         onToken,
         onThought,
@@ -1578,6 +1728,7 @@ async function chatCompletion({
         url: `${cleanBaseUrl(settings.llamaServerUrl)}/v1/chat/completions`,
         model: activeModel,
         messages,
+        ...toolOptions,
         effort,
         onToken,
         onThought,
@@ -1588,6 +1739,7 @@ async function chatCompletion({
         url: `${cleanBaseUrl(settings.lmStudioUrl)}/v1/chat/completions`,
         model: activeModel,
         messages,
+        ...toolOptions,
         effort,
         onToken,
         onThought,
@@ -1600,6 +1752,7 @@ async function chatCompletion({
         apiKey: settings.openaiApiKey,
         model: activeModel,
         messages,
+        ...toolOptions,
         effort,
         onToken,
         onThought,
@@ -1612,6 +1765,7 @@ async function chatCompletion({
         apiKey: settings.openrouterApiKey,
         model: activeModel,
         messages,
+        ...toolOptions,
         effort,
         onToken,
         onThought,
@@ -1626,6 +1780,7 @@ async function chatCompletion({
         apiKey: settings.customOpenAiKey,
         model: activeModel,
         messages,
+        ...toolOptions,
         effort,
         onToken,
         onThought,
@@ -1637,8 +1792,10 @@ async function chatCompletion({
         apiKey: settings.anthropicApiKey,
         model: activeModel,
         messages,
+        ...toolOptions,
         effort,
         onToken,
+        onThought,
         signal,
       });
     case "gemini":
@@ -1647,8 +1804,10 @@ async function chatCompletion({
         apiKey: settings.geminiApiKey,
         model: activeModel,
         messages,
+        ...toolOptions,
         effort,
         onToken,
+        onThought,
         signal,
       });
     default:
@@ -1668,5 +1827,6 @@ module.exports = {
   checkGizmoAuth,
   syncKeysToGizmoWeb,
   discoverModels,
+  loadGizmoLocalModel,
   chatCompletion,
 };

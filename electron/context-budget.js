@@ -53,9 +53,11 @@ function compactAgentMessages(
         const perMessage = group.messages.length === 1 ? [allocation - 40] :
           [Math.floor(allocation * 0.3) - 40, Math.floor(allocation * 0.7) - 40];
         clipped = group.messages.some((message, index) => String(message.content || "").length > perMessage[index]);
-        keptGroups.unshift(group.messages.map((message, index) => ({
-          ...message, content: clipText(message.content, perMessage[index]),
-        })));
+        keptGroups.unshift(group.messages.map((message, index) => {
+          // A clipped call or result cannot be replayed as a complete native tool exchange.
+          const { nativeResponse, toolResults, ...rest } = message;
+          return { ...rest, content: clipText(message.content, perMessage[index]) };
+        }));
         room = 0;
       }
       break;

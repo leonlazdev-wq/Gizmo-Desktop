@@ -69,11 +69,21 @@ app.whenReady().then(async () => {
   await until("!document.querySelector('[aria-label=\"Revert src/item.js\"]')");
   await until("window.gizmo.getRevertRequests().then(r => r.length === 2 && r.every(x => " +
     "x.path === 'src/item.js' && x.revision === 'fixture-revision'))");
+  await js("(() => { const el = document.querySelector('textarea'); " +
+    "Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, 'Try the local model'); " +
+    "el.dispatchEvent(new Event('input', { bubbles: true })); })()");
+  await clickButton("Send");
+  await clickButton("Load selected model");
+  await until("document.body.innerText.includes('Model temporarily unavailable')");
+  await clickButton("Load selected model");
+  await until("document.body.innerText.includes('Model loaded. Continue when ready.')");
+  await clickButton("Continue work");
+  await until("document.body.innerText.includes('Recovered model successfully.')");
   if (process.env.GIZMO_UI_SMOKE_SCREENSHOT) {
     const image = await win.webContents.capturePage();
     fs.writeFileSync(process.env.GIZMO_UI_SMOKE_SCREENSHOT, image.toPNG());
   }
-  console.log("UI smoke passed: settings, skills, streaming, continuation and patch undo.");
+  console.log("UI smoke passed: settings, skills, streaming, continuation, model recovery and patch undo.");
   app.exit(0);
 }).catch((error) => {
   console.error(error);

@@ -879,9 +879,9 @@ async function runAgentTurn({
   const seenProjectInstructions = new Set(projectInstructions.map((item) => item.path));
   onEvent?.({ type: "skills_selected", skills: activeSkills.map(({ id, name, source }) => ({ id, name, source })) });
 
-  const allowedTools = Array.isArray(allowedToolNames) ? new Set(allowedToolNames) : null;
+  const allowedTools = Array.isArray(allowedToolNames) ? new Set(allowedToolNames.map(canonicalToolName)) : null;
   const toolSpecs = getToolSpecsForMode(normalizedMode, { skydiveEnabled: effectiveSkydive })
-    .filter((spec) => !allowedTools || allowedTools.has(spec.name));
+    .filter((spec) => !allowedTools || allowedTools.has(canonicalToolName(spec.name)));
   const systemPrompt = buildSystemPrompt({
     mode: normalizedMode,
     effort,
@@ -942,11 +942,14 @@ async function runAgentTurn({
 
   let finalReply = "";
   let stopReason = null;
+  let modelRecovery;
   let allThinking = "";
   const toolCalls = [];
   const mutatingEditTools = new Set(["write_file", "edit_file", "multi_edit", "apply_patch", "revert_file", "run_command"]);
   let effectiveApprovalMode = approvalMode;
   let refusalNudgeUsed = false;
+  let nativeToolsAvailable = true;
+  const advertisedNames = new Set(toolSpecs.map((spec) => canonicalToolName(spec.name)));
 
   for (let round = 0; round < maxRounds; round++) {
     if (signal?.aborted) throw new Error("Cancelled");
@@ -959,6 +962,7 @@ async function runAgentTurn({
     });
 
     let reply;
+    let nativeResponse = null;
     try {
       reply = await chatCompletionFn({
         settings,
@@ -967,6 +971,9 @@ async function runAgentTurn({
         messages: modelMessages(),
         effort,
         useWebChat: false,
+        toolSpecs: nativeToolsAvailable ? toolSpecs : undefined,
+        onNativeResponse: (response) => { nativeResponse = response; },
+        onNativeToolsUnsupported: () => { nativeToolsAvailable = false; },
         signal,
         onThought: (thoughtTok) => {
           if (!thoughtTok) return;
@@ -978,6 +985,7 @@ async function runAgentTurn({
     } catch (error) {
       if (signal?.aborted) throw error;
       stopReason = "model_error";
+      modelRecovery = error?.modelRecovery;
       const progress = toolCalls.length
         ? "Completed tool actions are preserved. Review the tool results and continue when ready."
         : "You can retry when ready.";
@@ -986,7 +994,13 @@ async function runAgentTurn({
       break;
     }
 
-    const { calls, cleanText } = extractToolCalls(reply, toolSpecs);
+    const { calls, cleanText } = nativeResponse ? {
+      calls: nativeResponse.calls.map((call) => {
+        const tool = canonicalToolName(call.name);
+        return { tool, params: normalizeToolParams(tool, call.args) };
+      }),
+      cleanText: nativeResponse.text,
+    } : extractToolCalls(reply, toolSpecs);
     if (!calls.length) {
       if (!String(cleanText || reply || "").trim()) {
         stopReason = "model_error";
@@ -1045,7 +1059,7 @@ async function runAgentTurn({
       };
       toolCalls.push(entry);
 
-      if (allowedTools && !allowedTools.has(call.tool)) {
+      if ((allowedTools && !allowedTools.has(call.tool)) || (nativeResponse && !advertisedNames.has(call.tool))) {
         entry.status = "error";
         entry.result = { ok: false, error: "This tool is unavailable for this turn." };
         onEvent?.({ type: "tool_result", call: { ...entry } });
@@ -1129,10 +1143,10 @@ async function runAgentTurn({
     }
 
     roundSummaries.set(messages.length, summarizeToolRound(calls, roundResults));
-    messages.push({ role: "assistant", content: reply });
+    messages.push({ role: "assistant", content: reply, ...(nativeResponse ? { nativeResponse } : {}) });
 
     const perToolBudget = Math.max(3500, Math.floor(16000 / Math.max(1, roundResults.length)));
-    const resultBlocks = roundResults.map((r) => {
+    const resultContents = roundResults.map((r) => {
       if (r.denied) {
         return `The user declined to approve ${r.tool}. Respect their decision and suggest an alternative or stop.`;
       }
@@ -1141,12 +1155,18 @@ async function runAgentTurn({
         serialized.length > perToolBudget
           ? `${serialized.slice(0, perToolBudget)}... (truncated)`
           : serialized;
-      return `Tool result for ${r.tool}:\n\`\`\`json\n${clipped}\n\`\`\``;
+      return clipped;
     });
+    const resultBlocks = resultContents.map((content, index) =>
+      `Tool result for ${roundResults[index].tool}:\n\`\`\`json\n${content}\n\`\`\``);
 
     messages.push({
       role: "user",
       content: `${resultBlocks.join("\n\n")}\n\nContinue solving the user's request. When calling another tool, wrap it in <tool_call>{"tool":"...","params":{...}}</tool_call>. When you have enough information, give a clear, complete final answer.`,
+      ...(nativeResponse ? { toolResults: resultContents.map((content, index) => ({
+        id: nativeResponse.calls[index].id, name: nativeResponse.calls[index].name,
+        providerId: nativeResponse.calls[index].providerId, content, isError: !roundResults[index].result?.ok,
+      })) } : {}),
     });
   }
 
@@ -1179,8 +1199,10 @@ async function runAgentTurn({
     thinking: allThinking || undefined,
     toolCalls,
     stopReason,
+    ...(modelRecovery ? { modelRecovery } : {}),
   });
-  return { reply: finalReply, thinking: allThinking || undefined, toolCalls, stopReason };
+  return { reply: finalReply, thinking: allThinking || undefined, toolCalls, stopReason,
+    ...(modelRecovery ? { modelRecovery } : {}) };
 }
 
 module.exports = {

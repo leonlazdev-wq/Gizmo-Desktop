@@ -139,7 +139,7 @@ function formatToolManual(toolSpecs = []) {
 
   const header = [
     "## Tool Manual",
-    "Call tools using `<tool_call>` JSON blocks (you may emit multiple read-only calls in one turn):",
+    "Use the provider's native tool interface when available. Otherwise call tools using `<tool_call>` JSON blocks. Multiple read-only calls may be issued in one turn.",
     "```xml",
     '<tool_call>{"tool":"tool_name","params":{...}}</tool_call>',
     "```",
