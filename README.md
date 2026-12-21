@@ -81,11 +81,13 @@ To update an existing checkout, close Gizmo Desktop first.
 
 ```powershell
 cd "$HOME\Gizmo-Desktop"
-git pull --ff-only origin main
-npm ci
-npm test
-npm start
+node scripts/update-desktop.js --launch
 ```
+
+The updater requires the `main` branch, pulls fast-forward updates, installs
+the locked dependencies, runs tests and builds before launching. Omit
+`--launch` to update without opening the app. The same Node updater also works
+on Linux. The Linux shell updater additionally refreshes the desktop shortcut.
 
 If PowerShell blocks the npm script, use `npm.cmd` for the same commands.
 
@@ -135,7 +137,11 @@ npm run dist:win
 ### Run tests
 ```bash
 npm test
+npm run build:renderer
 ```
+
+GitHub Actions runs these checks on Ubuntu and Windows with Node.js 20 and 22
+for changes to `main` and pull requests.
 
 ## License & Credits
 

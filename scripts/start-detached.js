@@ -7,6 +7,7 @@ const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
 const { spawn, execFileSync } = require("node:child_process");
+const { buildRenderer } = require("./renderer-build");
 
 const appDir = path.resolve(__dirname, "..");
 
@@ -19,8 +20,7 @@ execFileSync(process.execPath, [path.join(__dirname, "ensure-electron.js")], {
 // 2. Build renderer if dist/ is missing or --build was requested
 const distIndex = path.join(appDir, "dist", "index.html");
 if (!fs.existsSync(distIndex) || process.argv.includes("--build")) {
-  const npmCmd = process.platform === "win32" ? "npm.cmd" : "npm";
-  execFileSync(npmCmd, ["run", "build:renderer"], { cwd: appDir, stdio: "inherit" });
+  buildRenderer(appDir);
 }
 
 // 3. Resolve exact Electron binary path
