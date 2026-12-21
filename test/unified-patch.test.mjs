@@ -61,6 +61,23 @@ test("a failed hunk leaves every file unchanged", () => {
   } finally { cleanup(); }
 });
 
+test("patches preserve each file's line endings and reject mixed endings before writing", () => {
+  const { workspace, cleanup } = fixture();
+  const file = path.join(workspace, "src/value.cjs");
+  try {
+    fs.writeFileSync(file, "module.exports = 1;\r\n");
+    const result = applyPatch(workspace, patch);
+    assert.equal(fs.readFileSync(file, "utf8"), "module.exports = 2;\r\n");
+    assert.equal(fs.readFileSync(path.join(workspace, "new.cjs"), "utf8"), "module.exports = 3;\n");
+    for (const item of result.files) revertFile(workspace, item.path, item.revision);
+    assert.equal(fs.readFileSync(file, "utf8"), "module.exports = 1;\r\n");
+    fs.writeFileSync(file, "module.exports = 1;\r\n// mixed\n");
+    assert.throws(() => applyPatch(workspace, patch), /mixed line endings/);
+    assert.equal(fs.readFileSync(file, "utf8"), "module.exports = 1;\r\n// mixed\n");
+    assert.equal(fs.existsSync(path.join(workspace, "new.cjs")), false);
+  } finally { cleanup(); }
+});
+
 test("patches respect scoped instructions and edit approval in the agent loop", async () => {
   const { workspace, cleanup } = fixture();
   fs.writeFileSync(path.join(workspace, "src/AGENTS.md"), "Keep CommonJS exports.\n");

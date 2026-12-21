@@ -23,6 +23,13 @@ jobs:
         run: npm ci --no-audit --no-fund
       - name: Run tests
         run: npm test
+      - name: Test with Git CRLF conversion enabled
+        if: matrix.node == 22 && runner.os == 'Linux'
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'true'
+        run: npm test
       - name: Build renderer
         run: npm run build:renderer
       # Linux UI smoke tests require a compatible local Electron desktop environment.

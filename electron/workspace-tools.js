@@ -837,7 +837,11 @@ function applyPatch(workspaceRoot, value) {
     if (isBinaryBuffer(content) || !Buffer.from(content.toString("utf8"), "utf8").equals(content)) {
       throw new Error(`Patch target is not a UTF-8 text file: ${relPath}`);
     }
-    return { relPath, full, existed: true, content, mode: stat.mode };
+    const text = content.toString("utf8");
+    const crlf = /\r\n/.test(text);
+    const lf = /(?<!\r)\n/.test(text);
+    if (crlf && lf) throw new Error(`Patch target has mixed line endings: ${relPath}. Use edit_file for this file.`);
+    return { relPath, full, existed: true, content, mode: stat.mode, eol: crlf ? "\r\n" : lf ? "\n" : null };
   });
 
   applyUnifiedPatch(workspaceRoot, patch);
@@ -846,7 +850,13 @@ function applyPatch(workspaceRoot, value) {
   for (const snapshot of snapshots) {
     const { relPath, full, existed, content, mode } = snapshot;
     const existsNow = fs.existsSync(full);
-    const updated = existsNow ? fs.readFileSync(full, "utf8") : "";
+    let updated = existsNow ? fs.readFileSync(full, "utf8") : "";
+    if (existsNow) {
+      const eol = snapshot.eol || (/(?<!\r)\n/.test(patch) ? "\n" : /\r\n/.test(patch) ? "\r\n" : "\n");
+      const normalized = updated.replace(/\r\n|\n/g, eol);
+      if (normalized !== updated) fs.writeFileSync(full, normalized, "utf8");
+      updated = normalized;
+    }
     const previous = content.toString("utf8");
     const { diff, changes } = buildUnifiedDiff(previous, updated, relPath);
     const revision = saveEditBackup(full, { existed, content, mode }, existsNow ? updated : null);

@@ -60,7 +60,8 @@ function applyUnifiedPatch(workspace, patch) {
     ["apply", ...directory, "--check", "--whitespace=nowarn", "-"],
     ["apply", ...directory, "--whitespace=nowarn", "-"],
   ]) {
-    const result = git(workspace, args, patch);
+    // Let Git match either LF or CRLF. The caller restores each file's original line endings.
+    const result = git(workspace, ["-c", "core.autocrlf=true", ...args], patch);
     if (result.status !== 0) throw new Error(`Patch could not be applied: ${result.stderr.trim() || "Git rejected it."}`);
   }
 }

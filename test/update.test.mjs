@@ -16,6 +16,7 @@ function fixture() {
   const log = path.join(root, "calls");
   fs.mkdirSync(path.join(origin, "scripts"), { recursive: true });
   fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(origin, ".gitattributes"), "scripts/*.sh text eol=lf\n");
   fs.copyFileSync(updater, path.join(origin, "scripts", "update.sh"));
   for (const [name, content] of Object.entries({
     "install-shortcut.sh": 'echo shortcut >> "$CALL_LOG"\n',
