@@ -35,6 +35,7 @@ export default function SkydivePanel({
   onStartSkydive,
   onStopSkydive,
   onApproveAction,
+  onToggleReplyWatch,
 }) {
   const [goal, setGoal] = useState("");
   const [execMode, setExecMode] = useState(settings?.skydive?.executionMode || "act");
@@ -43,6 +44,8 @@ export default function SkydivePanel({
   const [previewUrl, setPreviewUrl] = useState("");
   const [capturing, setCapturing] = useState(false);
   const [startup, setStartup] = useState(null);
+  const [speechInstalled, setSpeechInstalled] = useState(null);
+  const localSpeechAvailable = window.gizmo?.platform === "linux";
 
   const activeRouteLabel = `${settings?.activeProvider || "gizmo"} · ${
     settings?.skydive?.visionModel || settings?.activeModel || "auto"
@@ -61,6 +64,10 @@ export default function SkydivePanel({
   useEffect(() => {
     window.gizmo?.skydiveStartupStatus?.().then(setStartup).catch(() => {});
   }, [settings?.skydive?.hotkey]);
+
+  useEffect(() => {
+    window.gizmo?.skydiveVoiceInstalled?.().then((result) => setSpeechInstalled(Boolean(result?.installed))).catch(() => setSpeechInstalled(false));
+  }, []);
 
   useEffect(() => {
     if (skydiveState?.latestScreenshot) {
@@ -106,7 +113,7 @@ export default function SkydivePanel({
                 </span>
               </div>
               <p className="text-[12.5px] text-zinc-400">
-                Say <span className="font-mono text-zinc-200">&ldquo;Hey Gizmo&rdquo;</span> or type below — sees your screen, projects live pointers, and controls Linux &amp; Windows apps.
+                Say <span className="font-mono text-zinc-200">&ldquo;Hey Gizmo&rdquo;</span> or type below — {localSpeechAvailable ? "local Whisper Turbo listens in English and Swedish" : "system speech recognition listens"} while Skydive controls your apps.
               </p>
             </div>
           </div>
@@ -125,6 +132,49 @@ export default function SkydivePanel({
             </div>
           )}
         </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-white/[0.025] px-3.5 py-3">
+          <div className="min-w-0">
+            <div className="text-[12px] font-medium text-zinc-200">{localSpeechAvailable ? "On-device multilingual speech" : "System speech recognition"}</div>
+            <div className="mt-0.5 text-[11px] text-zinc-500">
+              {!localSpeechAvailable
+                ? "Using the operating system speech service for voice commands."
+                : speechInstalled === null
+                ? "Checking the local model and Vulkan runtime…"
+                : speechInstalled
+                  ? "Whisper Large-v3 Turbo Q5 · English and Swedish · local Vulkan GPU"
+                  : "Install the local model once to enable bilingual GPU transcription."}
+            </div>
+            {localSpeechAvailable && speechInstalled === false && (
+              <code className="mt-1 block text-[10px] text-cyan-300">bash scripts/install-skydive-speech.sh</code>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => onToggleReplyWatch?.(!skydiveState?.replyWatchActive)}
+            className={`gizmo-btn flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[11px] ${skydiveState?.replyWatchActive ? "border-cyan-400/40 bg-cyan-400/10 text-cyan-200" : "border-white/10 bg-white/[0.035] text-zinc-300"}`}
+            title="Watch for newly received messages and suggest three replies"
+          >
+            <Eye size={13} weight={skydiveState?.replyWatchActive ? "fill" : "regular"} />
+            {skydiveState?.replyWatchActive ? "Watching screen" : "Watch for replies"}
+          </button>
+        </div>
+
+        {skydiveState?.replySuggestions?.length > 0 && (
+          <div className="rounded-xl border border-cyan-400/20 bg-cyan-400/[0.035] p-3.5">
+            <div className="font-mono text-[10px] uppercase tracking-[0.12em] text-cyan-300">New message on screen</div>
+            <p className="mt-1 text-[11px] text-zinc-400">{skydiveState.replyMessage}</p>
+            <ol className="mt-2 space-y-1.5">
+              {skydiveState.replySuggestions.map((reply, index) => (
+                <li key={`${index}-${reply}`} className="flex gap-2 text-[11.5px] text-zinc-200">
+                  <span className="shrink-0 font-mono text-cyan-300">{index + 1}.</span>
+                  <span>{reply}</span>
+                </li>
+              ))}
+            </ol>
+            <p className="mt-2 text-[10.5px] text-zinc-500">Focus the reply field in the other app, then say “type option two” or “send option two” to Skydive.</p>
+          </div>
+        )}
 
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.09] p-3">
           <div className="text-[12px] text-zinc-400">

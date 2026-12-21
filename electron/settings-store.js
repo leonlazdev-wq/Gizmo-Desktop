@@ -56,7 +56,7 @@ const DEFAULT_SETTINGS = {
     autoMinimize: true,
     showOverlay: true,
     hotkey: "CommandOrControl+Shift+G",
-    sttBackend: "webspeech", // webspeech | gizmo | whisper
+    sttBackend: "local-whisper", // multilingual, local Vulkan-backed Whisper runtime
     whisperUrl: "http://127.0.0.1:8178/inference",
     maxSteps: 20,
     visionModel: "", // optional override; uses exact activeProvider + activeModel if blank

@@ -2,6 +2,7 @@ const btnMic = document.getElementById("btn-mic");
 const btnClear = document.getElementById("btn-clear");
 const btnStop = document.getElementById("btn-stop");
 const btnClose = document.getElementById("btn-close");
+const btnWatch = document.getElementById("btn-watch");
 const cmdForm = document.getElementById("cmd-form");
 const cmdInput = document.getElementById("cmd-input");
 const statusDot = document.getElementById("status-dot");
@@ -13,15 +14,18 @@ const approvalBar = document.getElementById("approval-bar");
 const approvalText = document.getElementById("approval-text");
 const btnApprove = document.getElementById("btn-approve");
 const btnDeny = document.getElementById("btn-deny");
+const replyPanel = document.getElementById("reply-suggestions");
+const replyMessage = document.getElementById("reply-message");
+const replyList = document.getElementById("reply-list");
+const replyHint = document.getElementById("reply-hint");
 
 let executionMode = "act";
 let micEnabled = false;
 let isWorking = false;
 let voiceSession = null;
-let micGeneration = 0;
-let audioCtx = null;
-let mediaStream = null;
-let rafId = null;
+let replySuggestions = [];
+let selectedReplyIndex = -1;
+let replyWatchActive = false;
 
 function setStatus(text, kind = "listening") {
   statusText.textContent = text;
@@ -50,53 +54,6 @@ function setWaveLevel(level) {
   });
 }
 
-async function startMicVisualizer() {
-  if (!navigator.mediaDevices?.getUserMedia || mediaStream) return;
-  const generation = ++micGeneration;
-  try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    if (generation !== micGeneration || !micEnabled) {
-      stream.getTracks().forEach((track) => track.stop());
-      return;
-    }
-    mediaStream = stream;
-    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    const src = audioCtx.createMediaStreamSource(mediaStream);
-    const analyser = audioCtx.createAnalyser();
-    analyser.fftSize = 256;
-    src.connect(analyser);
-    const data = new Uint8Array(analyser.frequencyBinCount);
-    const tick = () => {
-      if (!micEnabled) {
-        setWaveLevel(0);
-      } else {
-        analyser.getByteFrequencyData(data);
-        const avg = data.reduce((a, b) => a + b, 0) / data.length;
-        setWaveLevel(Math.min(1, avg / 55));
-      }
-      rafId = requestAnimationFrame(tick);
-    };
-    tick();
-  } catch {
-    stopMicVisualizer();
-  }
-}
-
-function stopMicVisualizer() {
-  micGeneration++;
-  if (rafId) cancelAnimationFrame(rafId);
-  rafId = null;
-  if (audioCtx) {
-    audioCtx.close().catch(() => {});
-    audioCtx = null;
-  }
-  if (mediaStream) {
-    mediaStream.getTracks().forEach((t) => t.stop());
-    mediaStream = null;
-  }
-  setWaveLevel(0);
-}
-
 function stripWakePrefix(raw) {
   return String(raw || "")
     .trim()
@@ -107,6 +64,28 @@ function stripWakePrefix(raw) {
 async function submitGoal(rawText) {
   const cleaned = stripWakePrefix(rawText) || String(rawText || "").trim();
   if (!cleaned) return;
+  if (/^(?:(?:please|can you|could you|would you)\s+)?(?:watch|monitor)(?: the)? screen\b.*$|^(?:bevaka|övervaka) (?:min )?skärmen?\b.*$|^håll koll på skärmen\b.*$/i.test(cleaned)) {
+    setStatus("Starting screen reply watch…", "working");
+    const result = await window.skydiveHud?.watchReplies(true);
+    if (result?.ok === false) setStatus(result.error || "Could not start screen reply watch.", "error");
+    return;
+  }
+  if (/^(?:please\s+)?(?:stop|turn off|disable) watching(?: the)? screen$|^sluta (?:bevaka|övervaka) skärmen$|^sluta hålla koll på skärmen$/i.test(cleaned)) {
+    await window.skydiveHud?.watchReplies(false);
+    setStatus("Screen reply watch stopped", micEnabled ? "listening" : "muted");
+    return;
+  }
+  const replyAction = parseReplyAction(cleaned);
+  if (replyAction) {
+    if (replyAction.kind === "choose") {
+      selectedReplyIndex = replyAction.index;
+      setReplySelection(replyAction.index);
+      setStatus(`Selected reply ${replyAction.index + 1}. Say “type it” or “send it”.`, "listening");
+    } else {
+      await applySuggestedReply(replyAction.index, replyAction.kind === "send");
+    }
+    return;
+  }
   if (isWorking) {
     setStatus("A task is running. Stop it before starting another.", "working");
     return;
@@ -125,19 +104,92 @@ async function submitGoal(rawText) {
   }
 }
 
+function parseReplyAction(text) {
+  return window.GizmoReplyCommand.parse(text, replySuggestions.length, selectedReplyIndex);
+}
+
+function setReplySelection(index) {
+  selectedReplyIndex = index;
+  const rows = Array.from(replyList.children);
+  rows.forEach((row, i) => row.classList.toggle("selected", i === index));
+  replyHint.textContent = `Selected ${index + 1}. Focus the reply box, then say “type it” or “send it”.`;
+}
+
+async function applySuggestedReply(index, send) {
+  const text = replySuggestions[index];
+  if (!text) return;
+  const result = await window.skydiveHud?.sendReply(text, send);
+  if (!result?.ok) {
+    setStatus(result?.error || "Could not type the selected reply.", "error");
+    return;
+  }
+  selectedReplyIndex = index;
+  setStatus(send ? "Reply typed and sent" : "Reply typed into the focused box", send ? "working" : "listening");
+}
+
+function showReplySuggestions(event) {
+  replySuggestions = Array.isArray(event.suggestions) ? event.suggestions.slice(0, 3).map((text) => String(text)) : [];
+  selectedReplyIndex = -1;
+  if (!replySuggestions.length) return;
+  replyMessage.textContent = event.message || "A new message appeared on screen";
+  replyList.replaceChildren();
+  replySuggestions.forEach((text, index) => {
+    const row = document.createElement("div");
+    row.className = "reply-option";
+    const number = document.createElement("span");
+    number.className = "reply-number";
+    number.textContent = `${index + 1}.`;
+    const content = document.createElement("span");
+    content.className = "reply-text";
+    content.textContent = text;
+    row.append(number, content);
+    replyList.append(row);
+  });
+  replyPanel.classList.remove("hidden");
+  window.skydiveHud?.setReplyPanelVisible(true);
+  replyHint.textContent = "Focus the reply box, then say “type option two” or “send option two”.";
+  setStatus("New reply suggestions are ready", "listening");
+}
+
+async function toggleReplyWatch(enabled = !replyWatchActive) {
+  setStatus(enabled ? "Starting screen reply watch…" : "Stopping screen reply watch…", "working");
+  const result = await window.skydiveHud?.watchReplies(enabled);
+  if (result?.ok === false) setStatus(result.error || "Could not update screen reply watch.", "error");
+}
+
 function startSpeechRecognition() {
   if (!voiceSession) {
-    voiceSession = new window.GizmoVoiceSession({
+    const localWhisper = window.skydiveHud?.platform === "linux";
+    const Session = localWhisper ? window.GizmoWhisperVoiceSession : window.GizmoVoiceSession;
+    voiceSession = new Session({
+      ...(localWhisper ? {
+        prepare: async () => {
+          modelTag.textContent = "Loading local Whisper…";
+          const result = await window.skydiveHud?.voiceReady();
+          if (!result?.ok) throw new Error(result?.error || "Local multilingual speech could not start.");
+          modelTag.textContent = result.gpu ? "Whisper Turbo · Vulkan GPU" : "Whisper Turbo · Local";
+          return result;
+        },
+        transcribe: async (wav) => {
+          const result = await window.skydiveHud?.voiceTranscribe(wav);
+          if (!result?.ok) throw new Error(result?.error || "Local speech recognition failed.");
+          return result;
+        },
+        onLevel: setWaveLevel,
+      } : {}),
       onState: (state) => {
         micEnabled = state.active;
         updateOrbState();
-        if (state.listening) startMicVisualizer();
-        else stopMicVisualizer();
         if (state.phase === "error") setStatus(state.error, "error");
-        else if (!isWorking && state.phase === "starting") setStatus("Starting microphone...", "listening");
-        else if (!isWorking && state.phase === "retrying") setStatus(state.error || "Reconnecting microphone...", "muted");
-        else if (!isWorking && state.listening) setStatus("Listening — speak a command or type above", "listening");
-        else if (!isWorking && state.phase === "idle") setStatus("Mic muted — type a command or click mic", "muted");
+        else if (!isWorking && state.phase === "starting") setStatus(localWhisper ? "Loading local speech model and microphone…" : "Starting microphone…", "listening");
+        else if (state.listening) {
+          if (!localWhisper) modelTag.textContent = "System speech recognition";
+          if (!isWorking) setStatus(localWhisper ? "Listening in English and Swedish — speak a command or type above" : "Listening — speak a command or type above", "listening");
+        }
+        else if (!isWorking && state.phase === "idle") {
+          modelTag.textContent = localWhisper ? "Whisper Turbo · Local" : "System speech recognition";
+          setStatus("Mic muted — type a command or click mic", "muted");
+        }
       },
       onResult: (event) => {
         let interim = "";
@@ -167,13 +219,15 @@ function startSpeechRecognition() {
 function stopSpeechRecognition() {
   voiceSession?.stop();
   micEnabled = false;
-  stopMicVisualizer();
+  setWaveLevel(0);
 }
 
 btnMic.addEventListener("click", () => {
   if (voiceSession?.active) stopSpeechRecognition();
   else startSpeechRecognition();
 });
+
+btnWatch.addEventListener("click", () => toggleReplyWatch());
 
 modeButtons.forEach((btn) => {
   btn.addEventListener("click", () => {
@@ -238,7 +292,15 @@ if (window.skydiveHud) {
 
   window.skydiveHud.onEvent((evt) => {
     if (!evt) return;
-    if (evt.type === "started") {
+    if (evt.type === "screen_watch_status") {
+      replyWatchActive = Boolean(evt.active);
+      btnWatch.classList.toggle("active", replyWatchActive);
+      btnWatch.title = replyWatchActive ? "Stop watching for new replies" : "Watch screen for new replies";
+      if (!replyWatchActive && !replySuggestions.length) window.skydiveHud?.setReplyPanelVisible(false);
+      if (evt.message) setStatus(evt.message, evt.active ? "listening" : "muted");
+    } else if (evt.type === "reply_suggestions") {
+      showReplySuggestions(evt);
+    } else if (evt.type === "started") {
       isWorking = true;
       approvalBar.classList.add("hidden");
       updateOrbState();

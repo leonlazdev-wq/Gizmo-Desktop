@@ -22,10 +22,13 @@ import {
   Sparkle,
   PencilSimple,
   Image,
+  VideoCamera,
+  MusicNotes,
   Brain,
 } from "@phosphor-icons/react";
 import GizmoLogo from "./GizmoLogo";
 import { modelRecoveryFor } from "../lib/model-recovery.mjs";
+import MediaOutputs from "./MediaOutputs";
 
 marked.setOptions({ breaks: true, gfm: true });
 
@@ -104,8 +107,15 @@ function isSkydiveTool(name) {
   return String(name || "").startsWith("skydive");
 }
 
+function isMediaTool(name) {
+  return ["generate_image", "generate_video", "generate_music"].includes(name);
+}
+
 function getToolMeta(tool) {
   switch (tool) {
+    case "generate_image": return { label: "Generated image", Icon: Image };
+    case "generate_video": return { label: "Generated video", Icon: VideoCamera };
+    case "generate_music": return { label: "Generated music", Icon: MusicNotes };
     case "list_files":
     case "list_dir":
       return { label: "Listed files", Icon: FolderOpen };
@@ -213,7 +223,7 @@ function ThinkingBlock({ text, live = false }) {
 }
 
 function ToolCallCard({ call, onRevertFile, onOpenInspectorTab }) {
-  const [open, setOpen] = useState(Boolean(call.result?.result?.diff || call.tool === "run_command"));
+  const [open, setOpen] = useState(Boolean(call.result?.result?.diff || call.tool === "run_command" || isMediaTool(call.tool)));
   const [revertError, setRevertError] = useState("");
   const [revertedPaths, setRevertedPaths] = useState([]);
   const [reverting, setReverting] = useState(false);
@@ -253,6 +263,7 @@ function ToolCallCard({ call, onRevertFile, onOpenInspectorTab }) {
     call.params?.pattern ||
     call.params?.title ||
     call.params?.goal ||
+    call.params?.prompt ||
     call.params?.dir ||
     "";
 
@@ -411,7 +422,11 @@ function ToolCallCard({ call, onRevertFile, onOpenInspectorTab }) {
           {call.tool === "run_command" && call.result?.error && (
             <p className="text-rose-300">{call.result.error}</p>
           )}
-          {call.result && call.tool !== "run_command" && (
+          {isMediaTool(call.tool) && call.output?.stdout && call.status === "running" && (
+            <pre className="whitespace-pre-wrap text-slate-400">{call.output.stdout}</pre>
+          )}
+          {isMediaTool(call.tool) && call.result?.result?.outputs && <MediaOutputs outputs={call.result.result.outputs} />}
+          {call.result && call.tool !== "run_command" && !(isMediaTool(call.tool) && call.result?.result?.outputs) && (
             <div>
               <div className="text-[10px] uppercase tracking-wider text-slate-500 mb-1">
                 {call.result?.result?.diff ? "File Diff" : call.status === "error" ? "Error" : "Output"}
@@ -819,14 +834,14 @@ export default function ChatView({
                     >
                       Approve &amp; Run
                     </button>
-                    <button
+                    {!isMediaTool(pendingToolApproval.tool) && <button
                       type="button"
                       onClick={() => onApproveTool?.(true, true)}
                       className="gizmo-btn rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1 text-[11.5px] font-medium text-emerald-300 hover:bg-emerald-500/25"
                       title="Approve and switch to Full Auto so Gizmo can run commands without pausing"
                     >
                       Always Allow
-                    </button>
+                    </button>}
                   </div>
                 </div>
                 <pre

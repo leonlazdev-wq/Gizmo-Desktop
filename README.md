@@ -34,18 +34,27 @@ npm start
 
 ### Fedora
 
-Install Node.js 20 or newer, Git and Python, then install the desktop app.
+Install Node.js 20 or newer, Git, Python and the Vulkan build tools, then install the desktop app.
 
 ```bash
-sudo dnf install -y git nodejs python3
+sudo dnf install -y git nodejs python3 cmake gcc gcc-c++ vulkan-loader-devel glslc
 node --version
 cd "$HOME"
 git clone https://github.com/leonlazdev-wq/Gizmo-Desktop.git
 cd Gizmo-Desktop
 npm ci
+bash scripts/install-skydive-speech.sh
 npm run install:shortcut
 npm start
 ```
+
+The speech setup downloads the multilingual Whisper Large-v3 Turbo Q5 model from
+Hugging Face, checks its SHA-256, and builds the local whisper.cpp runtime with
+Vulkan. The model stays in `~/.gizmo-desktop/speech/`; audio for Skydive speech
+recognition is processed by that local runtime. The first model load can take a
+few seconds. English and Swedish are detected automatically per spoken phrase.
+Windows and macOS keep the existing system speech-recognition fallback; the
+Vulkan model installer currently targets Fedora and other Linux distributions.
 
 The app launches in the background. Select **Sign In** to connect to
 **https://gizmo-ai.com**. New installations use the public address by default.
@@ -61,9 +70,16 @@ If the app fails to start, check `~/.local/state/gizmo-desktop/launch.log` or ru
 - With Gizmo Desktop running, press **Ctrl+Shift+G** to open or focus the command bar and start voice input.
   On macOS, use the configured Command shortcut. The tray menu also opens it.
 - In the Skydive panel, the microphone button listens for the configured wake
-  phrase while it is on. The command bar accepts direct spoken commands.
+  phrase while it is on. Skydive uses the local multilingual Whisper model for
+  both wake-word and direct command listening, and transcribes partial speech as
+  you talk before submitting a phrase after a short pause.
 - Use the command bar's microphone button to mute or retry voice input. Typing
   remains available if speech recognition or microphone permission is unavailable.
+- Select **Watch for replies** or say “watch the screen” to monitor for a new
+  incoming message. Skydive shows three reply ideas; focus the reply box and say
+  “type option two” or “send option two”. It only sends after the explicit send
+  command. Reply suggestions follow the detected message language and can include
+  emojis.
 - Use **Settings → Skydive & Voice** to change the shortcut. If registration
   fails, the Skydive panel shows the error and any previous shortcut still active.
 

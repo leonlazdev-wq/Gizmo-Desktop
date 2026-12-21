@@ -189,9 +189,33 @@ function getSystemStats() {
   };
 }
 
-async function webSearch(query, count = 6) {
+async function webSearch(query, count = 6, settings = {}) {
   const q = String(query || "").trim();
   if (!q) throw new Error("Search query is required");
+  const limit = Math.max(1, Math.min(10, Math.floor(Number(count) || 6)));
+  const base = cleanBaseUrl(settings.gizmoServerUrl);
+  if (base && settings.gizmoToken) {
+    let response;
+    try {
+      response = await fetch(`${base}/api/search/web`, {
+        method: "POST",
+        headers: gizmoHeaders(settings),
+        body: JSON.stringify({ query: q }),
+        signal: AbortSignal.timeout(20000),
+      });
+    } catch {
+      // The public search fallback remains available when the server is offline.
+    }
+    if (response && response.status !== 404) {
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data.ok === false) {
+        throw new Error(data.error || `Gizmo search returned HTTP ${response.status}.`);
+      }
+      if (!Array.isArray(data.results)) throw new Error("Gizmo returned an invalid search response.");
+      const results = data.results.slice(0, limit);
+      return { query: q, count: results.length, results, source: "gizmo-server" };
+    }
+  }
   const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}`;
   const resp = await fetch(url, {
     headers: { "User-Agent": "Mozilla/5.0 GizmoDesktop/1.0" },
@@ -206,7 +230,7 @@ async function webSearch(query, count = 6) {
   );
   let idx = 0;
   for (const match of html.matchAll(re)) {
-    if (results.length >= Math.min(10, Number(count) || 6)) break;
+    if (results.length >= limit) break;
     let href = match[1].replace(/&amp;/g, "&");
     const uddg = href.match(/[?&]uddg=([^&]+)/);
     if (uddg) {
@@ -222,7 +246,7 @@ async function webSearch(query, count = 6) {
     }
     idx++;
   }
-  return { query: q, count: results.length, results };
+  return { query: q, count: results.length, results, source: "duckduckgo" };
 }
 
 async function wikipediaLookup(query) {
@@ -762,7 +786,7 @@ async function browserResearch(params = {}, { settings = {}, onEvent, BrowserWin
     }
 
     // Search query -> webSearch + fetch top 2 pages cleanly
-    const searchRes = await webSearch(input, 6);
+    const searchRes = await webSearch(input, 6, settings);
     const sources = [];
     for (const item of (searchRes.results || []).slice(0, 2)) {
       try {
@@ -918,7 +942,7 @@ async function agentBrowserRun(params = {}, { settings = {}, onEvent, BrowserWin
     }
 
     // No URL and no remote server -> fall back to web search research
-    const research = await webSearch(task, 6);
+    const research = await webSearch(task, 6, settings);
     const summary = `Remote browser agent unavailable; ran live web search (${research.count} results).`;
     onEvent?.({
       type: "browser_update",

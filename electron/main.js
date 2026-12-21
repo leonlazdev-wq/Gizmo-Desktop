@@ -26,6 +26,8 @@ const {
   SKYDIVE_TOOL_DEFINITIONS,
 } = require("./gizmo-tools");
 const { dispatchDesktopTool, runAgentTurn } = require("./agent-loop");
+const { createMediaClient, MEDIA_TOOL_DEFINITIONS } = require("./gizmo-media");
+const { previewMedia, saveMedia } = require("./media-output");
 const {
   loginGizmo,
   checkGizmoAuth,
@@ -38,6 +40,9 @@ const {
 const { DesktopDriver } = require("./skydive/desktop-driver");
 const { SkydiveEngine } = require("./skydive/engine");
 const { createHotkeyManager } = require("./skydive/hotkey-manager");
+const { LocalWhisperServer } = require("./skydive/local-whisper-server");
+const { ReplyWatcher } = require("./skydive/reply-watcher");
+const { createScreenReplyService } = require("./skydive/screen-replies");
 
 const APP_ICON_PATH = path.join(__dirname, "..", "assets", "icon.png");
 const TRAY_ICON_PATH = path.join(__dirname, "..", "assets", "tray-icon.png");
@@ -45,11 +50,21 @@ const TRAY_ICON_PATH = path.join(__dirname, "..", "assets", "tray-icon.png");
 let mainWindow = null;
 let overlayWindow = null;
 let skydiveHudWindow = null;
+let skydiveHudReplyExpanded = false;
 let tray = null;
 let activeChatAbort = null;
 let pendingToolApproval = null;
 let skydiveEngine = null;
 let desktopDriver = null;
+let replyWatcher = null;
+const mediaRuns = new Map();
+const localWhisper = new LocalWhisperServer();
+const suggestScreenReplies = createScreenReplyService();
+
+function emitSkydiveEvent(event) {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("skydive:event", event);
+  if (skydiveHudWindow && !skydiveHudWindow.isDestroyed()) skydiveHudWindow.webContents.send("skydive:event", event);
+}
 
 // Single-instance lock + quiet Linux Wayland GPU logging
 if (process.platform === "linux") {
@@ -132,7 +147,7 @@ function createSkydiveHudWindow() {
   if (skydiveHudWindow && !skydiveHudWindow.isDestroyed()) return skydiveHudWindow;
   const primary = screen.getPrimaryDisplay();
   const hudWidth = 640;
-  const hudHeight = 148;
+  const hudHeight = skydiveHudReplyExpanded ? 330 : 148;
   const x = Math.round(primary.workArea.x + (primary.workArea.width - hudWidth) / 2);
   const y = Math.round(primary.workArea.y + primary.workArea.height - hudHeight - 16);
 
@@ -158,10 +173,26 @@ function createSkydiveHudWindow() {
   skydiveHudWindow.loadFile(path.join(__dirname, "skydive-hud.html"));
   skydiveHudWindow.on("closed", () => {
     skydiveHudWindow = null;
+    skydiveHudReplyExpanded = false;
     mainWindow?.webContents.send("skydive:wake", { open: false, source: "closed" });
     sendOverlayCommand({ type: "edge_glow", active: false });
   });
   return skydiveHudWindow;
+}
+
+function setSkydiveHudReplyExpanded(expanded) {
+  skydiveHudReplyExpanded = Boolean(expanded);
+  if (!skydiveHudWindow || skydiveHudWindow.isDestroyed()) return { ok: true, expanded: skydiveHudReplyExpanded };
+  const primary = screen.getPrimaryDisplay();
+  const width = 640;
+  const height = skydiveHudReplyExpanded ? 330 : 148;
+  skydiveHudWindow.setBounds({
+    x: Math.round(primary.workArea.x + (primary.workArea.width - width) / 2),
+    y: Math.round(primary.workArea.y + primary.workArea.height - height - 16),
+    width,
+    height,
+  }, false);
+  return { ok: true, expanded: skydiveHudReplyExpanded };
 }
 
 function isSkydiveHudVisible() {
@@ -355,14 +386,7 @@ app.whenReady().then(() => {
     driver: desktopDriver,
     sendOverlay: sendOverlayCommand,
     isHudOpen: isSkydiveHudVisible,
-    emitEvent: (evt) => {
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send("skydive:event", evt);
-      }
-      if (skydiveHudWindow && !skydiveHudWindow.isDestroyed()) {
-        skydiveHudWindow.webContents.send("skydive:event", evt);
-      }
-    },
+    emitEvent: emitSkydiveEvent,
     minimizeHost: () => {
       try {
         if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isMinimized()) {
@@ -383,6 +407,12 @@ app.whenReady().then(() => {
         // Ignore
       }
     },
+  });
+  replyWatcher = new ReplyWatcher({
+    capture: () => desktopDriver.captureScreen(),
+    suggest: (before, current, signal) => suggestScreenReplies(before, current, loadSettings(), signal),
+    emit: emitSkydiveEvent,
+    nativeImage,
   });
 
   createMainWindow();
@@ -408,6 +438,8 @@ app.on("second-instance", (_evt, argv) => {
 app.on("will-quit", () => {
   skydiveHotkeys.close();
   skydiveEngine?.stop("App closing");
+  replyWatcher?.stop("Screen reply watch stopped because Gizmo Desktop closed");
+  localWhisper.stop();
 });
 
 app.on("window-all-closed", () => {
@@ -770,9 +802,64 @@ ipcMain.handle("workspace:revert", (_evt, { workspacePath, relPath, revision }) 
 
 ipcMain.handle("tools:catalog", () => [
   ...GIZMO_WEB_TOOL_DEFINITIONS,
+  ...MEDIA_TOOL_DEFINITIONS,
   ...BROWSER_TOOL_DEFINITIONS,
   ...SKYDIVE_TOOL_DEFINITIONS,
 ]);
+
+// Media drafts and jobs use the same server workflow as the web app.
+ipcMain.handle("media:review", async (_evt, options) => {
+  try {
+    return { ok: true, ...(await createMediaClient(loadSettings()).createDraft(options)) };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+});
+
+ipcMain.handle("media:run", async (evt, { requestId, draftId, answers }) => {
+  if (!requestId || mediaRuns.has(requestId)) return { ok: false, error: "Media request already running." };
+  const controller = new AbortController();
+  mediaRuns.set(requestId, controller);
+  try {
+    const job = await createMediaClient(loadSettings()).runDraft(draftId, answers, {
+      signal: controller.signal,
+      onProgress: (progress) => evt.sender.send("media:progress", { requestId, job: progress }),
+    });
+    return { ok: true, job };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  } finally {
+    mediaRuns.delete(requestId);
+  }
+});
+
+ipcMain.handle("media:cancel", (_evt, requestId) => {
+  const controller = mediaRuns.get(requestId);
+  controller?.abort();
+  return { ok: Boolean(controller) };
+});
+
+ipcMain.handle("media:preview", async (_evt, output) => {
+  try {
+    return { ok: true, ...(await previewMedia(loadSettings(), output)) };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+});
+
+ipcMain.handle("media:save", async (_evt, output) => {
+  try {
+    const ext = { image: "png", video: "mp4", audio: "mp3" }[output?.type] || "bin";
+    const choice = await dialog.showSaveDialog(mainWindow, {
+      title: "Save generated media",
+      defaultPath: path.basename(output?.filename || `gizmo-${output?.type || "media"}.${ext}`),
+    });
+    if (choice.canceled || !choice.filePath) return { ok: false, canceled: true };
+    return { ok: true, ...(await saveMedia(loadSettings(), output, choice.filePath)) };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+});
 
 ipcMain.handle("tools:run", async (evt, { name, params }) => {
   try {
@@ -907,6 +994,47 @@ ipcMain.handle("gizmoAgent:stop", async () => {
 
 ipcMain.handle("skydive:capabilities", () => desktopDriver.getCapabilities());
 ipcMain.handle("skydive:startupStatus", () => skydiveHotkeys.status());
+ipcMain.handle("skydive:voiceReady", async () => {
+  try {
+    return await localWhisper.ensureReady();
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+});
+ipcMain.handle("skydive:voiceTranscribe", async (_evt, wav) => {
+  try {
+    if (!(Buffer.isBuffer(wav) || ArrayBuffer.isView(wav) || wav instanceof ArrayBuffer)) {
+      throw new Error("Invalid microphone audio data.");
+    }
+    const audio = Buffer.isBuffer(wav) ? wav : wav instanceof ArrayBuffer
+      ? Buffer.from(wav) : Buffer.from(wav.buffer, wav.byteOffset, wav.byteLength);
+    return { ok: true, ...(await localWhisper.transcribe(audio)) };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+});
+ipcMain.handle("skydive:voiceInstalled", () => ({ ok: true, installed: localWhisper.isInstalled() }));
+ipcMain.handle("skydive:replyWatch", async (_evt, enabled) => {
+  if (!replyWatcher) return { ok: false, error: "The screen watcher is not ready." };
+  if (enabled) return replyWatcher.start();
+  return replyWatcher.stop();
+});
+ipcMain.handle("skydive:replyPanel", (_evt, expanded) => setSkydiveHudReplyExpanded(expanded));
+ipcMain.handle("skydive:replySend", async (_evt, { text, send = false } = {}) => {
+  if (typeof text !== "string" || !text.trim() || text.length > 2000) {
+    return { ok: false, error: "The selected reply is empty or too long." };
+  }
+  try {
+    const settings = loadSettings();
+    const result = await desktopDriver.type(text.trim(), undefined, {
+      speedMode: settings.skydive?.typingSpeed || "fast",
+      pressEnter: Boolean(send),
+    });
+    return { ok: true, ...result, sent: Boolean(send) };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+});
 
 ipcMain.handle("skydive:screenshot", async () => {
   try {

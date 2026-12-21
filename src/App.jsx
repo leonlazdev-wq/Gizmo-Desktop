@@ -13,6 +13,7 @@ import { VoiceWakeController } from "./lib/wakeword";
 const StudioInspector = lazy(() => import("./components/StudioInspector"));
 const SkydivePanel = lazy(() => import("./components/SkydivePanel"));
 const GizmoHubPanel = lazy(() => import("./components/GizmoHubPanel"));
+const MediaStudio = lazy(() => import("./components/MediaStudio"));
 
 function PanelLoading() {
   return (
@@ -99,6 +100,7 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [loginOpen, setLoginOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [mediaOpen, setMediaOpen] = useState(false);
 
   // Voice "Hey Gizmo" & Skydive state
   const voiceRef = useRef(null);
@@ -113,6 +115,10 @@ export default function App() {
     phase: "",
     latestScreenshot: "",
     pendingApproval: null,
+    replyWatchActive: false,
+    replyWatchMessage: "",
+    replyMessage: "",
+    replySuggestions: [],
     events: [],
   });
 
@@ -544,6 +550,24 @@ export default function App() {
       if (evt.type === "started" || evt.type === "approval_required") {
         setInspectorTab("skydive");
         setInspectorOpen(true);
+      } else if (evt.type === "screen_watch_status") {
+        setSkydiveState((prev) => ({
+          ...prev,
+          replyWatchActive: Boolean(evt.active),
+          replyWatchMessage: evt.message || "",
+        }));
+      } else if (evt.type === "reply_suggestions") {
+        setSkydiveState((prev) => ({
+          ...prev,
+          replyMessage: evt.message || "A new message appeared on screen",
+          replySuggestions: Array.isArray(evt.suggestions) ? evt.suggestions.slice(0, 3) : [],
+          events: [
+            { label: "New screen reply suggestions", detail: evt.message || "Choose a reply in the Skydive HUD" },
+            ...prev.events.slice(0, 29),
+          ],
+        }));
+        setInspectorTab("skydive");
+        setInspectorOpen(true);
       }
       setSkydiveState((prev) => {
         const next = { ...prev, active: true };
@@ -637,6 +661,21 @@ export default function App() {
     },
     [settings],
   );
+
+  const toggleReplyWatch = useCallback(async (enabled) => {
+    if (enabled) {
+      await window.gizmo?.openSkydiveHud?.({
+        minimizeMain: true,
+        startListening: true,
+        focusInput: false,
+        source: "screen-reply-watch",
+      });
+    }
+    const result = await window.gizmo?.skydiveReplyWatch?.(Boolean(enabled));
+    if (!result?.ok) {
+      setSkydiveState((prev) => ({ ...prev, replyWatchMessage: result?.error || "Could not update screen reply watch." }));
+    }
+  }, []);
 
   const toggleWake = useCallback(
     (forceDirect = false) => {
@@ -882,6 +921,7 @@ export default function App() {
         }}
         onDeleteSession={handleDeleteSession}
         onOpenSettings={() => setSettingsOpen(true)}
+        onOpenMedia={() => setMediaOpen(true)}
         serverOnline={serverOnline}
         localOnline={localOnline}
         wakeListening={wakeListening}
@@ -932,6 +972,7 @@ export default function App() {
                     onStartSkydive={startSkydive}
                     onStopSkydive={() => window.gizmo?.skydiveStop()}
                     onApproveAction={(approved) => window.gizmo?.skydiveApprove(approved)}
+                    onToggleReplyWatch={toggleReplyWatch}
                   />
                 </Suspense>
               </motion.div>
@@ -1099,6 +1140,9 @@ export default function App() {
       </div>
 
       {/* Command Palette (Ctrl+K) */}
+      {mediaOpen && <Suspense fallback={<PanelLoading />}>
+        <MediaStudio onClose={() => setMediaOpen(false)} />
+      </Suspense>}
       <CommandPalette
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}

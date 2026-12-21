@@ -8,6 +8,7 @@ import {
   GearSix,
   Circle,
   MagnifyingGlass,
+  Image,
 } from "@phosphor-icons/react";
 import GizmoLogo from "./GizmoLogo";
 
@@ -20,6 +21,7 @@ export default function Sidebar({
   onSelectSession,
   onDeleteSession,
   onOpenSettings,
+  onOpenMedia,
   serverOnline,
   localOnline,
   wakeListening,
@@ -164,6 +166,12 @@ export default function Sidebar({
         className="border-t px-2.5 py-2.5 space-y-1.5"
         style={{ borderColor: "var(--border-subtle)" }}
       >
+        <button type="button" onClick={onOpenMedia}
+          className="gizmo-btn flex w-full items-center gap-2 rounded-lg border px-2.5 py-1.5 text-[12px] font-medium"
+          style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--surface-subtle)", color: "var(--text-secondary)" }}>
+          <Image size={14} style={{ color: "var(--text-muted)" }} />
+          <span className="flex-1 text-left">Media Studio</span>
+        </button>
         <button
           type="button"
           onClick={() => onModeChange(hubActive ? "code" : "hub")}

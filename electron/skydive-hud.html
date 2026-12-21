@@ -18,6 +18,13 @@
         </div>
       </div>
 
+      <section id="reply-suggestions" class="reply-suggestions hidden" aria-live="polite">
+        <div class="reply-heading">New message detected</div>
+        <div id="reply-message" class="reply-message"></div>
+        <div id="reply-list" class="reply-list"></div>
+        <div id="reply-hint" class="reply-hint">Focus the reply box, then say “type option two” or “send option two”.</div>
+      </section>
+
       <div class="hud-dock">
         <div class="drag-grip" title="Drag Skydive overlay">
           <span></span><span></span><span></span>
@@ -37,6 +44,13 @@
         <div class="wave-bars" id="wave-bars" aria-hidden="true">
           <span></span><span></span><span></span><span></span>
         </div>
+
+        <button id="btn-watch" type="button" class="icon-btn watch-btn" title="Watch screen for new replies" aria-label="Watch screen for new replies">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z" />
+            <circle cx="12" cy="12" r="3" />
+          </svg>
+        </button>
 
         <form id="cmd-form" class="cmd-form">
           <input
@@ -81,6 +95,8 @@
       </div>
     </div>
     <script src="./skydive/voice-session.js"></script>
+    <script src="./skydive/whisper-voice-session.js"></script>
+    <script src="./skydive/reply-command.js"></script>
     <script src="./skydive-hud.js"></script>
   </body>
 </html>

@@ -30,6 +30,7 @@ const {
   agentBrowserRun,
 } = require("./gizmo-tools");
 const { buildActiveSkillsPrompt } = require("./skills-store");
+const { createMediaClient, MEDIA_TOOL_DEFINITIONS } = require("./gizmo-media");
 const {
   SKILL_TOOL_SPECS, getSkillCatalog, readSkill, selectSkills, listSkillsForQuery, skillQueryForTurn,
 } = require("./skill-catalog");
@@ -99,11 +100,14 @@ const MUTATING_TOOLS = new Set([
   "revert_file",
   "run_command",
   "skydive_run",
+  ...MEDIA_TOOL_DEFINITIONS.map((tool) => tool.name),
 ]);
+const MEDIA_TOOL_NAMES = new Set(MEDIA_TOOL_DEFINITIONS.map((tool) => tool.name));
 
 const ALL_KNOWN_TOOLS = new Set([
   ...WORKSPACE_TOOL_NAMES,
   ...GIZMO_WEB_TOOL_DEFINITIONS.map((d) => d.name),
+  ...MEDIA_TOOL_NAMES,
   ...BROWSER_TOOL_DEFINITIONS.map((d) => d.name),
   ...SKYDIVE_TOOL_DEFINITIONS.map((d) => d.name),
   ...SKILL_TOOL_SPECS.map((d) => d.name),
@@ -126,6 +130,7 @@ function getToolSpecsForMode(mode = "code", { skydiveEnabled = false } = {}) {
     for (const s of WORKSPACE_TOOL_SPECS) push(s);
   }
   for (const s of GIZMO_WEB_TOOL_DEFINITIONS) push(s);
+  for (const s of MEDIA_TOOL_DEFINITIONS) push(s);
   for (const s of BROWSER_TOOL_DEFINITIONS) push(s);
   for (const s of SKILL_TOOL_SPECS) push(s);
   if (skydiveEnabled) {
@@ -669,7 +674,20 @@ async function dispatchDesktopTool(
       return { ok: true, result };
     }
     case "web_search":
-      return { ok: true, result: await webSearch(args.query, args.count) };
+      return { ok: true, result: await webSearch(args.query, args.count, settings) };
+    case "generate_image":
+    case "generate_video":
+    case "generate_music": {
+      const kind = name.slice("generate_".length);
+      const result = await createMediaClient(settings).generate({ ...args, kind }, {
+        signal,
+        onProgress: (job) => onCommandOutput?.({
+          stream: "stdout",
+          text: `${job.status} · ${job.current_step || job.message || "media generation"}\n`,
+        }),
+      });
+      return { ok: true, result: { id: result.id, status: result.status, outputs: result.outputs || [] } };
+    }
     case "wikipedia":
       return { ok: true, result: await wikipediaLookup(args.query) };
     case "weather":
@@ -1074,16 +1092,17 @@ async function runAgentTurn({
         return { tool: call.tool, denied: false, result: entry.result };
       }
 
-      const needsApproval =
+      const mediaApproval = MEDIA_TOOL_NAMES.has(call.tool);
+      const needsApproval = mediaApproval || (
         normalizedMode === "code" &&
         typeof requestApproval === "function" &&
         ((effectiveApprovalMode === "suggest" && mutatingEditTools.has(call.tool)) ||
-          (effectiveApprovalMode === "auto_edit" && call.tool === "run_command"));
+          (effectiveApprovalMode === "auto_edit" && call.tool === "run_command")));
 
       if (needsApproval) {
         entry.status = "awaiting_approval";
         onEvent?.({ type: "tool_approval_required", call: { ...entry } });
-        const decision = await requestApproval(entry);
+        const decision = typeof requestApproval === "function" ? await requestApproval(entry) : false;
         const approved =
           decision === true ||
           decision === "always" ||
@@ -1091,7 +1110,7 @@ async function runAgentTurn({
         const alwaysAllow =
           decision === "always" ||
           Boolean(decision && typeof decision === "object" && decision.alwaysAllow);
-        if (approved && alwaysAllow) {
+        if (approved && alwaysAllow && !mediaApproval) {
           effectiveApprovalMode = "full_auto";
         }
         if (!approved) {

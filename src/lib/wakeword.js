@@ -1,7 +1,6 @@
 /**
  * Real-time "Hey Gizmo" wake-word & voice command engine.
- * Uses Web Speech API (available in Electron Chromium) for low-latency
- * transcript detection + Web Audio API analyser for smooth audio bars.
+ * Uses local Vulkan Whisper on Linux and the Chromium speech fallback elsewhere.
  */
 
 export function parseWakeCommand(transcript, wakeWord = "hey gizmo") {
@@ -27,6 +26,7 @@ export function parseWakeCommand(transcript, wakeWord = "hey gizmo") {
 
 // The HUD uses the same restart and permission handling.
 import "../../electron/skydive/voice-session.js";
+import "../../electron/skydive/whisper-voice-session.js";
 
 export class VoiceWakeController {
   constructor({ wakeWord = "hey gizmo", onTranscript = () => {}, onCommand = () => {},
@@ -35,15 +35,9 @@ export class VoiceWakeController {
     this.running = false;
     this.requireWakeWord = true;
     this.wakeRequired = true;
-    this._stream = null;
-    this._audioCtx = null;
-    this._raf = null;
-    this._meterGeneration = 0;
-    this.session = new globalThis.GizmoVoiceSession({
+    const shared = {
       onState: (state) => {
         this.running = state.active;
-        if (state.listening) this._startMeter();
-        else this._stopMeter();
         this.onState({ ...state, awake: state.listening && !this.requireWakeWord });
       },
       onResult: (event) => {
@@ -65,49 +59,29 @@ export class VoiceWakeController {
         }
         if (interim) this.onTranscript(interim, false);
       },
-    });
+    };
+    if (window.gizmo?.platform === "linux") {
+      this.session = new globalThis.GizmoWhisperVoiceSession({
+        ...shared,
+        prepare: async () => {
+          const result = await window.gizmo?.skydiveVoiceReady();
+          if (!result?.ok) throw new Error(result?.error || "Local multilingual speech could not start.");
+          return result;
+        },
+        transcribe: async (wav) => {
+          const result = await window.gizmo?.skydiveVoiceTranscribe(wav);
+          if (!result?.ok) throw new Error(result?.error || "Local speech recognition failed.");
+          return result;
+        },
+        onLevel: this.onLevel,
+      });
+    } else {
+      this.session = new globalThis.GizmoVoiceSession(shared);
+    }
   }
 
   static isSupported() {
-    return Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
-  }
-
-  async _startMeter() {
-    if (this._stream || !navigator.mediaDevices?.getUserMedia) return;
-    const generation = ++this._meterGeneration;
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      if (!this.running || generation !== this._meterGeneration) {
-        stream.getTracks().forEach((track) => track.stop());
-        return;
-      }
-      this._stream = stream;
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      const ctx = new AudioCtx();
-      this._audioCtx = ctx;
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = 128;
-      ctx.createMediaStreamSource(stream).connect(analyser);
-      const data = new Uint8Array(analyser.frequencyBinCount);
-      const tick = () => {
-        if (!this.running) return;
-        analyser.getByteFrequencyData(data);
-        this.onLevel(Math.min(1, data.reduce((sum, value) => sum + value, 0) / data.length / 255 * 2.4));
-        this._raf = requestAnimationFrame(tick);
-      };
-      this._raf = requestAnimationFrame(tick);
-    } catch { /* The microphone meter is optional. */ }
-  }
-
-  _stopMeter() {
-    this._meterGeneration++;
-    if (this._raf) cancelAnimationFrame(this._raf);
-    this._raf = null;
-    this._stream?.getTracks().forEach((track) => track.stop());
-    this._stream = null;
-    this._audioCtx?.close().catch(() => {});
-    this._audioCtx = null;
-    this.onLevel(0);
+    return Boolean(navigator.mediaDevices?.getUserMedia && (window.AudioContext || window.webkitAudioContext));
   }
 
   start({ requireWakeWord = true } = {}) {
