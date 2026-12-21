@@ -21,7 +21,8 @@ test("local Whisper runtime starts once, requests automatic language detection a
   const homeDir = fs.mkdtempSync(path.join(os.tmpdir(), "gizmo-whisper-test-"));
   try {
     const root = path.join(homeDir, ".gizmo-desktop", "speech");
-    const binary = path.join(root, "whisper.cpp", "build-vulkan-gcc", "bin", "whisper-server");
+    const binaryName = process.platform === "win32" ? "whisper-server.exe" : "whisper-server";
+    const binary = path.join(root, "whisper.cpp", "build-vulkan-gcc", "bin", binaryName);
     const model = path.join(root, "models", MODEL_FILE);
     fs.mkdirSync(path.dirname(binary), { recursive: true });
     fs.mkdirSync(path.dirname(model), { recursive: true });
