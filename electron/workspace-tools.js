@@ -1,7 +1,9 @@
 const fs = require("node:fs");
 const path = require("node:path");
+const { randomUUID } = require("node:crypto");
 const { execFile, spawn } = require("node:child_process");
 const { buildSimpleDiff } = require("./gizmo-tools");
+const { inspectUnifiedPatch, applyUnifiedPatch } = require("./unified-patch");
 
 const IGNORED_DIRS = new Set([
   "node_modules",
@@ -73,6 +75,44 @@ const MAX_LOG_ENTRIES = 50;
 
 const _fileBackups = new Map();
 const _sessionDiffs = new Map();
+const _undoQueue = [];
+const MAX_UNDO_BYTES = 64 * 1024 * 1024;
+const MAX_UNDO_ENTRIES = 200;
+let _undoBytes = 0;
+
+function discardEditBackup(full, backup) {
+  const history = _fileBackups.get(full);
+  const index = history?.indexOf(backup) ?? -1;
+  if (index >= 0) history.splice(index, 1);
+  if (history && !history.length) {
+    _fileBackups.delete(full);
+    const diff = _sessionDiffs.get(full);
+    if (diff) diff.canRevert = false;
+  }
+  const queued = _undoQueue.findIndex((entry) => entry.backup === backup);
+  if (queued >= 0) _undoBytes -= _undoQueue.splice(queued, 1)[0].bytes;
+}
+
+function saveEditBackup(full, snapshot, updated) {
+  const bytes = Buffer.byteLength(snapshot.content) + (updated === null ? 0 : Buffer.byteLength(updated));
+  if (bytes > MAX_UNDO_BYTES) {
+    for (const backup of [...(_fileBackups.get(full) || [])]) discardEditBackup(full, backup);
+    return null;
+  }
+  const revision = randomUUID();
+  const history = _fileBackups.get(full) || [];
+  const backup = { ...snapshot, updated: updated === null ? null : Buffer.from(updated), revision };
+  history.push(backup);
+  _fileBackups.set(full, history);
+  _undoQueue.push({ full, backup, bytes });
+  _undoBytes += bytes;
+  while (history.length > 20) discardEditBackup(full, history[0]);
+  while (_undoBytes > MAX_UNDO_BYTES || _undoQueue.length > MAX_UNDO_ENTRIES) {
+    const oldest = _undoQueue[0];
+    discardEditBackup(oldest.full, oldest.backup);
+  }
+  return revision;
+}
 
 function resolveWorkspacePath(workspaceRoot, targetPath = ".") {
   if (!workspaceRoot) {
@@ -299,7 +339,7 @@ function buildUnifiedDiff(before, after, filePath = "", contextLines = 2) {
   return { diff: out.join("\n"), changes };
 }
 
-function recordSessionDiff(workspaceRoot, relPath, operation, diff, changes) {
+function recordSessionDiff(workspaceRoot, relPath, operation, diff, changes, canRevert = true) {
   const normalized = String(relPath || "").replace(/\\/g, "/");
   const entry = {
     path: normalized,
@@ -307,10 +347,10 @@ function recordSessionDiff(workspaceRoot, relPath, operation, diff, changes) {
     operation,
     changes,
     diff,
-    canRevert: true,
+    canRevert,
     updatedAt: new Date().toISOString(),
   };
-  _sessionDiffs.set(normalized, entry);
+  _sessionDiffs.set(path.join(entry.workspaceRoot, normalized), entry);
   return entry;
 }
 
@@ -665,19 +705,59 @@ function writeFile(workspaceRoot, relPath, content) {
   const full = resolveWorkspacePath(workspaceRoot, relPath);
   const existed = fs.existsSync(full);
   const previous = existed ? fs.readFileSync(full, "utf8") : "";
-  _fileBackups.set(full, { existed, content: previous });
   fs.mkdirSync(path.dirname(full), { recursive: true });
   const text = String(content ?? "");
   fs.writeFileSync(full, text, "utf8");
+  const revision = saveEditBackup(full, { existed, content: previous }, text);
   const { diff, changes } = buildUnifiedDiff(previous, text, relPath);
-  recordSessionDiff(workspaceRoot, relPath, existed ? "write" : "create", diff, changes);
+  recordSessionDiff(workspaceRoot, relPath, existed ? "write" : "create", diff, changes, Boolean(revision));
   return {
     path: relPath,
     bytes: Buffer.byteLength(text, "utf8"),
-    canRevert: true,
+    canRevert: Boolean(revision),
+    revision,
     changes,
     diff,
   };
+}
+
+function replaceSnippet(existing, relPath, target, replacement, options = {}) {
+  options = options || {};
+  let needle = String(target ?? "");
+  if (!needle) throw new Error("An edit requires a non-empty target string.");
+  if (typeof replacement !== "string") throw new Error("An edit requires a replacement string. Use an empty string to delete.");
+
+  const crlf = (existing.match(/\r\n/g) || []).length;
+  const lf = (existing.match(/(?<!\r)\n/g) || []).length;
+  const eol = crlf > lf ? "\r\n" : lf ? "\n" : "";
+  const normalize = (text) => eol ? text.replace(/\r\n|\r|\n/g, eol) : text;
+  if (!existing.includes(needle)) needle = normalize(needle);
+  if (!existing.includes(needle)) throw buildTargetNotFoundError(relPath, existing, needle);
+
+  const replaceAll = Boolean(options.replaceAll || options.replace_all);
+  const occurrence = options.occurrence;
+  if (occurrence !== undefined && (!Number.isInteger(occurrence) || occurrence < 1 || replaceAll)) {
+    throw new Error("occurrence must be a positive integer and cannot be combined with replace_all.");
+  }
+  const total = countOccurrences(existing, needle);
+  if (occurrence > total) throw new Error(`Requested occurrence ${occurrence}, but found ${total} matches in ${relPath}.`);
+  if (total > 1 && !replaceAll && occurrence === undefined) {
+    const lines = [];
+    let offset = 0;
+    for (let i = 0; i < Math.min(total, 5); i++) {
+      offset = existing.indexOf(needle, offset);
+      lines.push(existing.slice(0, offset).split("\n").length);
+      offset += needle.length;
+    }
+    throw new Error(`Target matches ${total} times in ${relPath} (lines ${lines.join(", ")}). ` +
+      "Include more context, specify occurrence, or set replace_all.");
+  }
+
+  const rep = normalize(replacement);
+  if (replaceAll) return { updated: existing.split(needle).join(rep), total, replaced: total };
+  let index = -needle.length;
+  for (let i = 0; i < (occurrence || 1); i++) index = existing.indexOf(needle, index + needle.length);
+  return { updated: existing.slice(0, index) + rep + existing.slice(index + needle.length), total, replaced: 1 };
 }
 
 function editFile(workspaceRoot, relPath, target, replacement, options = {}) {
@@ -686,33 +766,21 @@ function editFile(workspaceRoot, relPath, target, replacement, options = {}) {
     throw new Error(`File not found: ${relPath}`);
   }
   const existing = fs.readFileSync(full, "utf8");
-  const needle = String(target ?? "");
-  if (!needle) throw new Error("edit_file requires a non-empty target string");
-  if (!existing.includes(needle)) {
-    throw buildTargetNotFoundError(relPath, existing, needle);
-  }
-  const replaceAll = Boolean(options?.replaceAll || options?.replace_all);
-  const rep = String(replacement ?? "");
-  const occurrences = countOccurrences(existing, needle);
-  _fileBackups.set(full, { existed: true, content: existing });
-  const updated = replaceAll
-    ? existing.split(needle).join(rep)
-    : existing.replace(needle, () => rep);
+  const { updated, total, replaced } = replaceSnippet(existing, relPath, target, replacement, options);
   fs.writeFileSync(full, updated, "utf8");
+  const revision = saveEditBackup(full, { existed: true, content: existing }, updated);
   const { diff, changes } = buildUnifiedDiff(existing, updated, relPath);
-  recordSessionDiff(workspaceRoot, relPath, "edit", diff, changes);
+  recordSessionDiff(workspaceRoot, relPath, "edit", diff, changes, Boolean(revision));
   const result = {
     path: relPath,
     replaced: true,
-    occurrencesReplaced: replaceAll ? occurrences : 1,
-    totalMatches: occurrences,
-    canRevert: true,
+    occurrencesReplaced: replaced,
+    totalMatches: total,
+    canRevert: Boolean(revision),
+    revision,
     changes,
     diff,
   };
-  if (!replaceAll && occurrences > 1) {
-    result.note = `Replaced first of ${occurrences} matching occurrences. Provide more surrounding context or set replace_all: true to replace all.`;
-  }
   return result;
 }
 
@@ -733,52 +801,99 @@ function multiEdit(workspaceRoot, relPath, edits) {
     if (!item || typeof item !== "object") {
       throw new Error(`multi_edit edit #${i + 1} must be an object with target and replacement`);
     }
-    const needle = String(item.target ?? "");
-    if (!needle) {
-      throw new Error(`multi_edit edit #${i + 1} requires a non-empty target string`);
+    try {
+      working = replaceSnippet(working, relPath, item.target, item.replacement, item).updated;
+    } catch (error) {
+      throw new Error(`multi_edit edit #${i + 1} failed (no changes written): ${error.message}`);
     }
-    if (!working.includes(needle)) {
-      throw buildTargetNotFoundError(
-        relPath,
-        working,
-        needle,
-        `multi_edit edit #${i + 1} target (no changes written)`,
-      );
-    }
-    const rep = String(item.replacement ?? "");
-    const replaceAll = Boolean(item.replaceAll || item.replace_all);
-    working = replaceAll
-      ? working.split(needle).join(rep)
-      : working.replace(needle, () => rep);
   }
 
-  _fileBackups.set(full, { existed: true, content: existing });
   fs.writeFileSync(full, working, "utf8");
+  const revision = saveEditBackup(full, { existed: true, content: existing }, working);
   const { diff, changes } = buildUnifiedDiff(existing, working, relPath);
-  recordSessionDiff(workspaceRoot, relPath, "multi_edit", diff, changes);
+  recordSessionDiff(workspaceRoot, relPath, "multi_edit", diff, changes, Boolean(revision));
   return {
     path: relPath,
     replaced: true,
     editsApplied: edits.length,
-    canRevert: true,
+    canRevert: Boolean(revision),
+    revision,
     changes,
     diff,
   };
 }
 
-function revertFile(workspaceRoot, relPath) {
+function applyPatch(workspaceRoot, value) {
+  const { patch, files } = inspectUnifiedPatch(workspaceRoot, value);
+  let snapshotBytes = 0;
+  const snapshots = files.map((relPath) => {
+    const full = resolveWorkspacePath(workspaceRoot, relPath);
+    if (!fs.existsSync(full)) return { relPath, full, existed: false, content: Buffer.alloc(0) };
+    const stat = fs.lstatSync(full);
+    if (!stat.isFile()) throw new Error(`Patch target is not a regular file: ${relPath}`);
+    snapshotBytes += stat.size;
+    if (snapshotBytes > 16 * 1024 * 1024) throw new Error("Patch exceeds the 16 MB text snapshot limit.");
+    const content = fs.readFileSync(full);
+    if (isBinaryBuffer(content) || !Buffer.from(content.toString("utf8"), "utf8").equals(content)) {
+      throw new Error(`Patch target is not a UTF-8 text file: ${relPath}`);
+    }
+    return { relPath, full, existed: true, content, mode: stat.mode };
+  });
+
+  applyUnifiedPatch(workspaceRoot, patch);
+  const results = [];
+  const diffs = [];
+  for (const snapshot of snapshots) {
+    const { relPath, full, existed, content, mode } = snapshot;
+    const existsNow = fs.existsSync(full);
+    const updated = existsNow ? fs.readFileSync(full, "utf8") : "";
+    const previous = content.toString("utf8");
+    const { diff, changes } = buildUnifiedDiff(previous, updated, relPath);
+    const revision = saveEditBackup(full, { existed, content, mode }, existsNow ? updated : null);
+    recordSessionDiff(workspaceRoot, relPath, !existsNow ? "delete" : existed ? "edit" : "create",
+      diff, changes, Boolean(revision));
+    results.push({ path: relPath, changes, canRevert: Boolean(revision), revision });
+    diffs.push(diff);
+  }
+  return {
+    files: results,
+    changes: results.reduce((sum, item) => sum + item.changes, 0),
+    diff: diffs.join("\n").slice(0, MAX_DIFF_CHARS),
+  };
+}
+
+function revertFile(workspaceRoot, relPath, revision) {
   const full = resolveWorkspacePath(workspaceRoot, relPath);
-  const snap = _fileBackups.get(full);
+  const history = _fileBackups.get(full);
+  const snap = history?.at(-1);
   if (!snap) {
     throw new Error(`No recent edit backup found for ${relPath}`);
   }
+  if (revision !== undefined && revision !== snap.revision) {
+    throw new Error(`A newer edit exists for ${relPath}. Revert the latest edit first.`);
+  }
+  const exists = fs.existsSync(full);
+  if ((snap.updated === null && exists) ||
+      (snap.updated !== null && (!exists || !fs.readFileSync(full).equals(snap.updated)))) {
+    throw new Error(`File changed since the last edit: ${relPath}. Review the current file before reverting.`);
+  }
   if (snap.existed) {
+    fs.mkdirSync(path.dirname(full), { recursive: true });
     fs.writeFileSync(full, snap.content, "utf8");
+    if (snap.mode !== undefined) fs.chmodSync(full, snap.mode);
   } else if (fs.existsSync(full)) {
     fs.unlinkSync(full);
   }
-  _fileBackups.delete(full);
-  _sessionDiffs.delete(String(relPath || "").replace(/\\/g, "/"));
+  discardEditBackup(full, snap);
+  const previous = _fileBackups.get(full)?.at(-1);
+  const key = path.join(path.resolve(workspaceRoot), String(relPath || "").replace(/\\/g, "/"));
+  if (previous) {
+    const { diff, changes } = buildUnifiedDiff(previous.content.toString(), previous.updated?.toString() || "", relPath);
+    recordSessionDiff(workspaceRoot, relPath, previous.updated === null ? "delete" : previous.existed ? "edit" : "create",
+      diff, changes);
+  } else {
+    _sessionDiffs.delete(key);
+  }
   return { path: relPath, reverted: true };
 }
 
@@ -1419,7 +1534,8 @@ const WORKSPACE_TOOL_SPECS = [
       path: { type: "string", required: true, description: "Relative file path." },
       target: { type: "string", required: true, description: "Exact existing text to replace (including indentation)." },
       replacement: { type: "string", required: true, description: "Replacement text." },
-      replace_all: { type: "boolean", required: false, description: "Replace all occurrences instead of only the first (default false)." },
+      replace_all: { type: "boolean", required: false, description: "Replace every occurrence when true." },
+      occurrence: { type: "number", required: false, description: "1-based occurrence to replace when the target repeats." },
     },
   },
   {
@@ -1430,7 +1546,17 @@ const WORKSPACE_TOOL_SPECS = [
     whenToUse: "Use when making 2+ distinct edits in the same file so changes apply cleanly in a single step.",
     parameters: {
       path: { type: "string", required: true, description: "Relative file path." },
-      edits: { type: "array", required: true, description: "Array of { target, replacement, replace_all? } objects." },
+      edits: { type: "array", required: true, description: "Array of { target, replacement, replace_all?, occurrence? } objects." },
+    },
+  },
+  {
+    name: "apply_patch",
+    category: "edit",
+    mutates: true,
+    summary: "Apply a standard unified diff to one or more text files with per-file diffs and undo.",
+    whenToUse: "Use for related edits across files, or when you already have a unified diff. Git must be installed.",
+    parameters: {
+      patch: { type: "string", required: true, description: "Unified diff using a/ and b/ paths, with @@ hunk headers." },
     },
   },
   {
@@ -1562,10 +1688,13 @@ async function executeWorkspaceTool(name, params, workspaceRoot) {
         ok: true,
         result: editFile(workspaceRoot, args.path, args.target, args.replacement, {
           replaceAll: args.replace_all,
+          occurrence: args.occurrence,
         }),
       };
     case "multi_edit":
       return { ok: true, result: multiEdit(workspaceRoot, args.path, args.edits) };
+    case "apply_patch":
+      return { ok: true, result: applyPatch(workspaceRoot, args.patch) };
     case "revert_file":
       return { ok: true, result: revertFile(workspaceRoot, args.path) };
     case "run_command": {
@@ -1599,6 +1728,7 @@ module.exports = {
   writeFile,
   editFile,
   multiEdit,
+  applyPatch,
   revertFile,
   getDiffs,
   clearDiffs,

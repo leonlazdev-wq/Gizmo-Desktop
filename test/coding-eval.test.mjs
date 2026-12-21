@@ -19,6 +19,7 @@ test("scripted coding evaluation exercises the actual tools and independent grad
   assert.equal(report.mode, "demo");
   assert.deepEqual(report.summary, { passed: tasks.length, total: tasks.length });
   assert.ok(report.tasks.every((task) => task.toolCalls > 0));
+  assert.ok(report.tasks.find((task) => task.id === "display-name-refactor").usedTools.includes("apply_patch"));
 });
 
 test("exported tasks can be scored independently without overwriting existing work", () => {

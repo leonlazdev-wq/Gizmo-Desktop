@@ -62,11 +62,18 @@ app.whenReady().then(async () => {
   await until("document.body.innerText.includes('Earlier context was condensed')");
   await clickButton("Continue work");
   await until("document.body.innerText.includes('Completed after retry.')");
+  await until("document.querySelector('[aria-label=\"Revert src/item.js\"]')");
+  await js("document.querySelector('[aria-label=\"Revert src/item.js\"]').click()");
+  await until("document.querySelector('[role=alert]')?.textContent.includes('File changed since the last edit')");
+  await js("document.querySelector('[aria-label=\"Revert src/item.js\"]').click()");
+  await until("!document.querySelector('[aria-label=\"Revert src/item.js\"]')");
+  await until("window.gizmo.getRevertRequests().then(r => r.length === 2 && r.every(x => " +
+    "x.path === 'src/item.js' && x.revision === 'fixture-revision'))");
   if (process.env.GIZMO_UI_SMOKE_SCREENSHOT) {
     const image = await win.webContents.capturePage();
     fs.writeFileSync(process.env.GIZMO_UI_SMOKE_SCREENSHOT, image.toPNG());
   }
-  console.log("UI smoke passed: settings, skills, streaming events and continuation.");
+  console.log("UI smoke passed: settings, skills, streaming, continuation and patch undo.");
   app.exit(0);
 }).catch((error) => {
   console.error(error);

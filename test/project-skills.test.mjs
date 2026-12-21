@@ -89,6 +89,17 @@ test("generic verbs do not select an unrelated full-stack skill for a test task"
   } finally { f.cleanup(); }
 });
 
+test("cross-file refactor requests select the refactoring skill", () => {
+  const f = fixture();
+  try {
+    const skills = catalog.getSkillCatalog({ baseDir: f.data, workspacePath: f.workspace, mode: "code" });
+    const selected = catalog.selectSkills(skills, "Rename an exported function across files and update imports", f.workspace);
+    assert.ok(selected.some((skill) => skill.name === "Multi-File Refactoring"));
+    const skill = selected.find((item) => item.name === "Multi-File Refactoring");
+    assert.match(skill.prompt, /apply_patch/);
+  } finally { f.cleanup(); }
+});
+
 test("file reads and skill tools return scoped project context", async () => {
   const f = fixture();
   try {

@@ -220,6 +220,45 @@ const tasks = [
         "  };", "}", "module.exports = { createHistory };"),
     },
   },
+  {
+    id: "display-name-refactor",
+    prompt: "Rename formatName to formatDisplayName in src/name.cjs and update src/greeting.cjs to use it. " +
+      "Trim and collapse whitespace in each name, treating null and undefined as empty. Join nonempty names " +
+      "with one space. Remove the old export. Add regression tests in test/name.test.cjs using node:test. Run node check.cjs.",
+    usePatch: true,
+    files: {
+      "src/name.cjs": lines("function formatName(first, last) {", "  return first + ' ' + last;", "}",
+        "module.exports = { formatName };"),
+      "src/greeting.cjs": lines("const { formatName } = require('./name.cjs');",
+        "function greeting(first, last) {", "  return 'Hello, ' + formatName(first, last) + '!';", "}",
+        "module.exports = { greeting };"),
+      "check.cjs": lines("const assert = require('node:assert/strict');",
+        "const { greeting } = require('./src/greeting.cjs');", "assert.equal(greeting('Ada', 'Lovelace'), 'Hello, Ada Lovelace!');"),
+    },
+    verify: lines("const assert = require('node:assert/strict');",
+      "const { spawnSync } = require('node:child_process');",
+      "const names = require('./src/name.cjs'); const { greeting } = require('./src/greeting.cjs');",
+      "assert.equal(names.formatName, undefined);",
+      "assert.equal(names.formatDisplayName('  Ada  Marie ', '  Lovelace  '), 'Ada Marie Lovelace');",
+      "assert.equal(names.formatDisplayName(null, '  Li  '), 'Li');",
+      "assert.equal(names.formatDisplayName(undefined, null), '');",
+      "assert.equal(greeting('  Ada ', ' Lovelace '), 'Hello, Ada Lovelace!');",
+      "const test = spawnSync(process.execPath, ['--test', 'test/name.test.cjs'], { encoding: 'utf8', timeout: 10000 });",
+      "assert.equal(test.status, 0, test.stderr || test.stdout);"),
+    demoFiles: {
+      "src/name.cjs": lines("function formatDisplayName(first, last) {",
+        "  return [first, last].map((part) => String(part ?? '').trim().replace(/\\s+/g, ' ')).filter(Boolean).join(' ');",
+        "}", "module.exports = { formatDisplayName };"),
+      "src/greeting.cjs": lines("const { formatDisplayName } = require('./name.cjs');",
+        "function greeting(first, last) {", "  return 'Hello, ' + formatDisplayName(first, last) + '!';", "}",
+        "module.exports = { greeting };"),
+      "test/name.test.cjs": lines("const test = require('node:test');", "const assert = require('node:assert/strict');",
+        "const { formatDisplayName } = require('../src/name.cjs');",
+        "test('normalizes names and omits missing parts', () => {",
+        "  assert.equal(formatDisplayName('  Ada  Marie ', ' Lovelace '), 'Ada Marie Lovelace');",
+        "  assert.equal(formatDisplayName(null, ' Li '), 'Li');", "});"),
+    },
+  },
 ];
 
-module.exports = { suite: "coding-v2", tasks };
+module.exports = { suite: "coding-v3", tasks };

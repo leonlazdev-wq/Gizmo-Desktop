@@ -44,8 +44,8 @@ contextBridge.exposeInMainWorld("gizmo", {
     ipcRenderer.invoke("workspace:read", { workspacePath, relPath }),
   writeWorkspaceFile: (workspacePath, relPath, content) =>
     ipcRenderer.invoke("workspace:write", { workspacePath, relPath, content }),
-  revertWorkspaceFile: (workspacePath, relPath) =>
-    ipcRenderer.invoke("workspace:revert", { workspacePath, relPath }),
+  revertWorkspaceFile: (workspacePath, relPath, revision) =>
+    ipcRenderer.invoke("workspace:revert", { workspacePath, relPath, revision }),
   getGitInfo: (workspacePath) => ipcRenderer.invoke("workspace:git", { workspacePath }),
   getGitDiff: (workspacePath, relPath) =>
     ipcRenderer.invoke("workspace:diff", { workspacePath, relPath }),

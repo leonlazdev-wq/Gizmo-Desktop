@@ -34,6 +34,7 @@ const {
   SKILL_TOOL_SPECS, getSkillCatalog, readSkill, selectSkills, listSkillsForQuery, skillQueryForTurn,
 } = require("./skill-catalog");
 const { readProjectInstructions } = require("./project-context");
+const { inspectUnifiedPatch } = require("./unified-patch");
 const { compactAgentMessages, summarizeToolRound } = require("./context-budget");
 const { buildSystemPrompt: buildEliteSystemPrompt } = require("./system-prompt");
 
@@ -81,6 +82,7 @@ const WORKSPACE_TOOL_NAMES = new Set([
   "write_file",
   "edit_file",
   "multi_edit",
+  "apply_patch",
   "revert_file",
   "run_command",
   "git_status",
@@ -93,8 +95,8 @@ const MUTATING_TOOLS = new Set([
   "write_file",
   "edit_file",
   "multi_edit",
+  "apply_patch",
   "revert_file",
-  "run_command",
   "run_command",
   "skydive_run",
 ]);
@@ -783,9 +785,13 @@ async function dispatchDesktopTool(
         };
       }
       const scopedPaths = ["read_file", "file_outline", "write_file", "edit_file", "multi_edit", "revert_file"];
-      const instructions = args.path && scopedPaths.includes(name)
-        ? readProjectInstructions(workspacePath, args.path, { file: true, includeRoot: false }) : [];
-      const edits = ["write_file", "edit_file", "multi_edit", "revert_file"];
+      const targets = name === "apply_patch"
+        ? inspectUnifiedPatch(workspacePath, args.patch).files
+        : args.path && scopedPaths.includes(name) ? [args.path] : [];
+      const instructions = [...new Map(targets.flatMap((target) =>
+        readProjectInstructions(workspacePath, target, { file: true, includeRoot: false }))
+        .map((item) => [item.path, item])).values()];
+      const edits = ["write_file", "edit_file", "multi_edit", "apply_patch", "revert_file"];
       if (seenProjectInstructions instanceof Set && edits.includes(name)) {
         const unread = instructions.filter((item) => !seenProjectInstructions.has(item.path));
         if (unread.length) {
@@ -938,7 +944,7 @@ async function runAgentTurn({
   let stopReason = null;
   let allThinking = "";
   const toolCalls = [];
-  const mutatingEditTools = new Set(["write_file", "edit_file", "multi_edit", "revert_file", "run_command"]);
+  const mutatingEditTools = new Set(["write_file", "edit_file", "multi_edit", "apply_patch", "revert_file", "run_command"]);
   let effectiveApprovalMode = approvalMode;
   let refusalNudgeUsed = false;
 

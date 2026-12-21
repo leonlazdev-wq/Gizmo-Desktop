@@ -472,16 +472,16 @@ export default function App() {
         setStreamingTools((prev) =>
           prev.map((c) => (c.id === evt.call.id ? evt.call : c)),
         );
-        if (
-          evt.call?.status === "done" &&
-          (["edit_file", "write_file", "multi_edit"].includes(evt.call.tool) ||
-            Boolean(evt.call?.result?.result?.diff)) &&
-          evt.call.params?.path
-        ) {
+        const editedPaths = evt.call?.status === "done" && evt.call.tool === "apply_patch"
+          ? (evt.call.result?.result?.files || []).map((file) => file.path)
+          : evt.call?.status === "done" && evt.call.params?.path &&
+              (["edit_file", "write_file", "multi_edit"].includes(evt.call.tool) || evt.call.result?.result?.diff)
+            ? [evt.call.params.path] : [];
+        if (editedPaths.length) {
           setRecentEdits((prev) => [
-            { path: evt.call.params.path, at: Date.now() },
-            ...prev.filter((e) => e.path !== evt.call.params.path).slice(0, 9),
-          ]);
+            ...editedPaths.map((path) => ({ path, at: Date.now() })),
+            ...prev.filter((edit) => !editedPaths.includes(edit.path)),
+          ].slice(0, 10));
           setInspectorTab("git");
           setInspectorOpen(true);
         }
@@ -696,13 +696,13 @@ export default function App() {
   };
 
   const handleRevertFile = useCallback(
-    async (relPath) => {
+    async (relPath, revision) => {
       if (!settings?.workspacePath || !relPath) return;
-      await window.gizmo?.revertWorkspaceFile(settings.workspacePath, relPath);
-      window.gizmo
-        ?.getGitInfo(settings.workspacePath)
-        .then(setGitInfo)
-        .catch(() => {});
+      const result = await window.gizmo?.revertWorkspaceFile(settings.workspacePath, relPath, revision);
+      if (result?.ok) {
+        window.gizmo?.getGitInfo(settings.workspacePath).then(setGitInfo).catch(() => {});
+      }
+      return result;
     },
     [settings?.workspacePath],
   );

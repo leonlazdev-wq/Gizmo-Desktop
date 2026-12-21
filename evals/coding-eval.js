@@ -8,7 +8,7 @@ const { suite, tasks } = require("./coding-tasks");
 
 const TOOL_NAMES = [
   "list_files", "find_files", "read_file", "file_outline", "grep_search",
-  "write_file", "edit_file", "multi_edit", "revert_file", "run_command", "list_skills", "read_skill",
+  "write_file", "edit_file", "multi_edit", "apply_patch", "revert_file", "run_command", "list_skills", "read_skill",
 ];
 
 function usage() {
@@ -80,11 +80,28 @@ function toolCall(tool, params) {
   return "<tool_call>" + JSON.stringify({ tool, params }) + "</tool_call>";
 }
 
+// The scripted driver emits a real unified diff for tasks marked usePatch.
+function demoPatch(task) {
+  const contentLines = (text) => text ? text.replace(/\n$/, "").split("\n") : [];
+  return Object.entries(task.demoFiles).map(([name, content]) => {
+    const before = contentLines(task.files[name] || "");
+    const after = contentLines(content);
+    return [
+      `diff --git a/${name} b/${name}`,
+      ...(!before.length ? ["new file mode 100644"] : []),
+      before.length ? `--- a/${name}` : "--- /dev/null", `+++ b/${name}`,
+      `@@ -${before.length ? "1," + before.length : "0,0"} +1,${after.length} @@`,
+      ...before.map((line) => "-" + line), ...after.map((line) => "+" + line),
+    ].join("\n") + "\n";
+  }).join("");
+}
+
 function demoDriver(task) {
   const reads = Object.keys(task.files).filter((name) => name.startsWith("src/") && !name.endsWith(".md"));
   const steps = [
     ...reads.map((name) => toolCall("read_file", { path: name })),
-    ...Object.entries(task.demoFiles).map(([name, content]) => toolCall("write_file", { path: name, content })),
+    ...(task.usePatch ? [toolCall("apply_patch", { patch: demoPatch(task) })] :
+      Object.entries(task.demoFiles).map(([name, content]) => toolCall("write_file", { path: name, content }))),
     toolCall("run_command", { command: "node check.cjs" }),
     "Updated the task and ran its checks.",
   ];
@@ -128,6 +145,7 @@ async function runTask(task, root, options, settings) {
     id: task.id, ...verification, passed: verification.passed && !result.stopReason,
     detail: result.stopReason ? result.reply.slice(0, 1200) : verification.detail,
     stopReason: result.stopReason || undefined, toolCalls: result.toolCalls.length,
+    usedTools: [...new Set(result.toolCalls.map((call) => call.tool))],
     elapsedMs: Date.now() - started, selectedSkills: skills,
   };
 }

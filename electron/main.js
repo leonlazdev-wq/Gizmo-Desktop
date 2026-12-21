@@ -724,9 +724,9 @@ ipcMain.handle("workspace:write", (_evt, { workspacePath, relPath, content }) =>
   }
 });
 
-ipcMain.handle("workspace:revert", (_evt, { workspacePath, relPath }) => {
+ipcMain.handle("workspace:revert", (_evt, { workspacePath, relPath, revision }) => {
   try {
-    return { ok: true, ...revertFile(workspacePath, relPath) };
+    return { ok: true, ...revertFile(workspacePath, relPath, revision) };
   } catch (err) {
     return { ok: false, error: err.message };
   }

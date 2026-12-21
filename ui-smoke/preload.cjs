@@ -2,8 +2,9 @@ const { contextBridge } = require("electron");
 const subscribe = () => () => {};
 const agentListeners = new Set();
 let turns = 0;
+const revertRequests = [];
 const settings = {
-  mode: "code", activeProvider: "gizmo", activeModel: "auto", effort: "medium", workspacePath: "",
+  mode: "code", activeProvider: "gizmo", activeModel: "auto", effort: "medium", workspacePath: "/fixture/project",
   gizmoServerUrl: "http://127.0.0.1:7861",
   code: { approvalMode: "auto_edit", contextBudgetChars: 72000 },
   appearance: { theme: "gizmo", accent: "cyan", motion: "reduced" },
@@ -20,6 +21,14 @@ contextBridge.exposeInMainWorld("gizmo", {
   listSkills: async () => skills,
   checkAuth: async () => ({ authenticated: false, serverOnline: false }),
   discoverModels: async () => ({ groups: [], status: {} }),
+  getGitInfo: async () => ({ isRepo: true, branch: "main" }),
+  getGitDiff: async () => ({ ok: true, diff: "" }),
+  listWorkspaceFiles: async () => ({ ok: true, entries: [] }),
+  getRevertRequests: async () => revertRequests,
+  revertWorkspaceFile: async (_workspace, path, revision) => {
+    revertRequests.push({ path, revision });
+    return revertRequests.length === 1 ? { ok: false, error: "File changed since the last edit" } : { ok: true };
+  },
   onChatEvent: subscribe,
   onAgentEvent: (listener) => { agentListeners.add(listener); return () => agentListeners.delete(listener); },
   onSkydiveEvent: subscribe,
@@ -35,7 +44,16 @@ contextBridge.exposeInMainWorld("gizmo", {
         emit({ type: "context_compacted" });
         emit({ type: "done", reply: "The model stopped before finishing.", stopReason: "model_error", toolCalls: [] });
       } else {
-        emit({ type: "done", reply: "Completed after retry.", toolCalls: [] });
+        const call = {
+          id: "patch-fixture", tool: "apply_patch", status: "done", params: {},
+          result: { ok: true, result: {
+            diff: "--- a/src/item.js\n+++ b/src/item.js\n@@ -1 +1 @@\n- old\n+ new",
+            files: [{ path: "src/item.js", canRevert: true, revision: "fixture-revision" }],
+          } },
+        };
+        emit({ type: "tool_start", call: { ...call, status: "running" } });
+        emit({ type: "tool_result", call });
+        emit({ type: "done", reply: "Completed after retry.", toolCalls: [call] });
       }
     }, 20);
     return { ok: true };

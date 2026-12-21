@@ -49,6 +49,7 @@ const WORKSPACE_TOOL_NAMES = new Set([
   "search_code",
   "edit_file",
   "multi_edit",
+  "apply_patch",
   "write_file",
   "delete_file",
   "revert_file",
@@ -323,7 +324,7 @@ function buildSystemPrompt({
         repoPath
           ? `You ARE running locally on the user's machine inside Gizmo Desktop with LIVE access to \`${repoPath}\`.`
           : "You ARE running locally on the user's machine inside Gizmo Desktop with live tool execution.",
-        "- You CAN directly read/search files (`read_file`, `grep_search`, `find_files`, `file_outline`), **edit code** (`edit_file`, `multi_edit`, `write_file`), **run real terminal commands & tests** (`run_command`), inspect git (`git_status`, `git_diff`, `git_log`), and **test live web apps in a real browser** (`browser_test_feature`).",
+        "- You CAN directly read/search files (`read_file`, `grep_search`, `find_files`, `file_outline`), **edit code** (`edit_file`, `multi_edit`, `apply_patch`, `write_file`), **run real terminal commands & tests** (`run_command`), inspect git (`git_status`, `git_diff`, `git_log`), and **test live web apps in a real browser** (`browser_test_feature`).",
         "- **NEVER** say \"I cannot run code\", \"I can't test live features\", \"I don't have access to the environment/filesystem/terminal\", or give hypothetical guesses when you can inspect, run, or edit directly.",
         "- Always invoke tools directly — if the approval policy asks the user to confirm a command, Gizmo Desktop displays an inline Approve button automatically. Never skip calling `run_command` or `edit_file` because of approval policy.",
       ].join("\n"),
@@ -350,7 +351,7 @@ function buildSystemPrompt({
         "2. **Read before editing**: call `read_file` on the exact line range you need before modifying any file.",
         "   Follow the project instructions returned for that directory, including more specific AGENTS.md or CLAUDE.md files.",
         `3. **Plan multi-step work**: emit a crisp checklist via \`${goalTool}\` before substantial multi-file changes and update step status as you finish each step.`,
-        "4. **Edit surgically**: prefer `edit_file` (or atomic `multi_edit` for multiple hunks in one file) over rewriting entire files with `write_file`. Preserve existing style, exports, and unrelated code.",
+        "4. **Edit surgically**: use `edit_file` for one snippet, `multi_edit` for several snippets in one file, or `apply_patch` for a standard unified diff across files. Unified diffs use `--- a/path`, `+++ b/path` and `@@` hunk headers. If a target repeats, include more context, set a 1-based `occurrence`, or explicitly use `replace_all`. Preserve existing style, exports, and unrelated code.",
         "5. **Verify with real execution**: run tests, syntax checks, linters, or builds via `run_command`. Never claim checks passed without running them.",
         "6. **Verify live web UIs**: whenever changing a web app or UI served on `localhost:PORT`, run `browser_test_feature` (with `check_console: true`) to verify rendered state and console errors.",
         "7. **Audit your diff**: inspect `git_status` and `git_diff` before wrapping up to confirm zero stray changes or regressions.",

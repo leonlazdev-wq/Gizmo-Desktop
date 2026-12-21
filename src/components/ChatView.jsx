@@ -121,6 +121,8 @@ function getToolMeta(tool) {
       return { label: "Edited file", Icon: PencilSimple };
     case "multi_edit":
       return { label: "Multi-edited file", Icon: PencilSimple };
+    case "apply_patch":
+      return { label: "Applied patch", Icon: PencilSimple };
     case "write_file":
       return { label: "Wrote file", Icon: PencilSimple };
     case "revert_file":
@@ -211,6 +213,22 @@ function ThinkingBlock({ text, live = false }) {
 
 function ToolCallCard({ call, onRevertFile, onOpenInspectorTab }) {
   const [open, setOpen] = useState(Boolean(call.result?.result?.diff));
+  const [revertError, setRevertError] = useState("");
+  const [revertedPaths, setRevertedPaths] = useState([]);
+  const [reverting, setReverting] = useState(false);
+  const requestRevert = async (path, revision) => {
+    setReverting(true);
+    setRevertError("");
+    try {
+      const result = await onRevertFile(path, revision);
+      if (!result?.ok) throw new Error(result?.error || "Revert failed");
+      setRevertedPaths((paths) => [...paths, path]);
+    } catch (error) {
+      setRevertError(error.message || "Revert failed");
+    } finally {
+      setReverting(false);
+    }
+  };
   const browserCall = isBrowserTool(call.tool);
   const skydiveCall = isSkydiveTool(call.tool);
   const { label, Icon: ToolIcon } = getToolMeta(call.tool);
@@ -318,10 +336,12 @@ function ToolCallCard({ call, onRevertFile, onOpenInspectorTab }) {
           </button>
         )}
 
-        {call.result?.result?.canRevert && call.params?.path && onRevertFile && (
+        {call.result?.result?.canRevert && call.result?.result?.revision && call.params?.path && onRevertFile &&
+          !revertedPaths.includes(call.params.path) && (
           <button
             type="button"
-            onClick={() => onRevertFile(call.params.path)}
+            disabled={reverting}
+            onClick={() => requestRevert(call.params.path, call.result.result.revision)}
             className="gizmo-btn flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10.5px] font-mono text-amber-400 hover:bg-amber-500/20 shrink-0"
             title="Revert this edit"
           >
@@ -331,6 +351,7 @@ function ToolCallCard({ call, onRevertFile, onOpenInspectorTab }) {
         )}
       </div>
 
+      {revertError && <p role="alert" className="px-3 py-1 text-[11px] text-rose-300">{revertError}</p>}
       {open && (
         <div
           className="border-t p-3 font-mono text-[11.5px] space-y-2 overflow-x-auto"
@@ -339,6 +360,22 @@ function ToolCallCard({ call, onRevertFile, onOpenInspectorTab }) {
             backgroundColor: "var(--code-bg)",
           }}
         >
+          {call.tool === "apply_patch" && Array.isArray(call.result?.result?.files) && (
+            <div className="space-y-1">
+              {call.result.result.files.map((file) => (
+                <div key={file.path} className="flex items-center gap-2">
+                  <span className="min-w-0 flex-1 truncate" style={{ color: "var(--text-secondary)" }}>{file.path}</span>
+                  {file.canRevert && file.revision && onRevertFile && !revertedPaths.includes(file.path) && (
+                    <button type="button" aria-label={`Revert ${file.path}`} disabled={reverting}
+                      onClick={() => requestRevert(file.path, file.revision)}
+                      className="gizmo-btn flex items-center gap-1 rounded-md border border-amber-500/30 px-2 py-0.5 text-amber-400">
+                      <ArrowCounterClockwise size={11} /> Revert
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
           {!call.result?.result?.diff && (
             <div>
               <div className="text-[10px] uppercase tracking-wider text-slate-500 mb-1">

@@ -160,13 +160,17 @@ and continuation in a hidden Electron window using temporary data and a
 simulated backend.
 
 GitHub Actions runs unit tests and renderer builds on Ubuntu and Windows with
-Node.js 20 and 22. It also runs the Electron smoke test with Node.js 22.
+Node.js 20 and 22. It also runs the Electron smoke test on Windows with Node.js 22.
+
+Code Mode can apply a standard unified diff across text files with `apply_patch`.
+Git must be installed. The tool shows a diff and offers per-file undo. Snippet
+edits preserve line endings and ask for an explicit occurrence when a target repeats.
 
 ## Coding evaluation
 
-The `coding-v2` suite contains six JavaScript tasks covering bug fixes,
+The `coding-v3` suite contains seven JavaScript tasks covering bug fixes,
 formatting, multi-file changes, regression tests, asynchronous caching and undo
-history. Each task has independent checks. Run the scripted smoke test without
+history, including a multi-file refactor using a unified patch. Each task has independent checks. Run the scripted smoke test without
 contacting a model.
 
 ```bash
@@ -180,8 +184,8 @@ start the evaluation. Live runs may use your provider's quota or incur charges.
 node evals/coding-eval.js --live --provider gizmo --model auto
 ```
 
-The report includes task results, elapsed time, tool calls and selected skills.
-The demo uses scripted answers and does not measure model quality. Six tasks
+The report includes task results, elapsed time, tool calls, tools used and selected skills.
+The demo uses scripted answers and does not measure model quality. Seven tasks
 provide a starting point for comparison and cannot establish overall parity.
 
 To compare another coding tool, prepare a separate set of task folders. Give

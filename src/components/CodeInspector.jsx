@@ -105,7 +105,7 @@ export default function CodeInspector({
     if (res?.ok) {
       if (selectedFile === relPath) openFile(relPath);
       refreshWorkspace();
-    }
+    } else setSaveNote(res?.error || "Revert failed");
   };
 
   const runShell = async (e) => {
