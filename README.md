@@ -149,6 +149,11 @@ npm test
 npm run build:renderer
 ```
 
+Run `npm run test:ui` on a desktop with Electron support to exercise the sign-in
+dialog, settings, skills, streaming and continuation in an isolated profile.
+GitHub Actions runs the unit tests and renderer build on Linux and Windows,
+and the Electron UI smoke test on Windows.
+
 For a graphical-session smoke test, run `npm run test:ui`. It builds the
 renderer and checks Code Mode settings, the Skills Library, streaming events
 and continuation in a hidden Electron window using temporary data and a
