@@ -13,7 +13,9 @@ const {
 
 const { loadSettings, saveSettings, loadSessions, saveSessions } = require("./settings-store");
 const { listSkills, createOrUpdateSkill, toggleSkill, deleteCustomSkill } = require("./skills-store");
-const { listFiles, readFile, gitInfo, gitDiff, runCommand } = require("./workspace-tools");
+const { listFiles, readFile, writeFile, revertFile, gitInfo, gitDiff, runCommand } = require("./workspace-tools");
+const { addMemory, deleteLocalMemory, searchMemory, GIZMO_WEB_TOOL_DEFINITIONS } = require("./gizmo-tools");
+const { dispatchDesktopTool } = require("./agent-loop");
 const { loginGizmo, discoverModels, cleanBaseUrl, gizmoHeaders } = require("./provider-client");
 const { runAgentTurn } = require("./agent-loop");
 const { DesktopDriver } = require("./skydive/desktop-driver");
@@ -321,6 +323,52 @@ ipcMain.handle("workspace:read", (_evt, { workspacePath, relPath }) => {
   } catch (err) {
     return { ok: false, error: err.message };
   }
+});
+
+ipcMain.handle("workspace:write", (_evt, { workspacePath, relPath, content }) => {
+  try {
+    return { ok: true, ...writeFile(workspacePath, relPath, content) };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+ipcMain.handle("workspace:revert", (_evt, { workspacePath, relPath }) => {
+  try {
+    return { ok: true, ...revertFile(workspacePath, relPath) };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+// ── IPC: Gizmo Tools & Memory ────────────────────────────────────────────────
+
+ipcMain.handle("tools:catalog", () => GIZMO_WEB_TOOL_DEFINITIONS);
+
+ipcMain.handle("tools:run", async (_evt, { name, params }) => {
+  try {
+    const settings = loadSettings();
+    return await dispatchDesktopTool(name, params || {}, {
+      workspacePath: settings.workspacePath,
+      settings,
+    });
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+ipcMain.handle("memory:list", async (_evt, { query } = {}) => {
+  const settings = loadSettings();
+  return searchMemory(query || "", settings);
+});
+
+ipcMain.handle("memory:add", async (_evt, { fact }) => {
+  const settings = loadSettings();
+  return addMemory(fact, settings);
+});
+
+ipcMain.handle("memory:delete", (_evt, { id }) => {
+  return { ok: true, items: deleteLocalMemory(id) };
 });
 
 ipcMain.handle("workspace:git", async (_evt, { workspacePath }) => {

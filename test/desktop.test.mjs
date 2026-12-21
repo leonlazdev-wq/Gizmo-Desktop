@@ -11,7 +11,8 @@ const skillsStore = require("../electron/skills-store");
 const workspaceTools = require("../electron/workspace-tools");
 const { parseSkydiveAction, SkydiveEngine } = require("../electron/skydive/engine");
 const { DesktopDriver } = require("../electron/skydive/desktop-driver");
-const { extractToolCall } = require("../electron/agent-loop");
+const { extractToolCall, dispatchDesktopTool } = require("../electron/agent-loop");
+const gizmoTools = require("../electron/gizmo-tools");
 const { parseWakeCommand } = await import("../src/lib/wakeword.js");
 
 function makeTempDir() {
@@ -137,4 +138,48 @@ test("agent-loop extracts structured tool_call blocks", () => {
   );
   assert.equal(call.tool, "read_file");
   assert.equal(call.params.path, "README.md");
+});
+
+test("gizmo utility tools, file diffs/revert, goals, and artifacts work cleanly", async () => {
+  assert.equal(gizmoTools.safeCalculate("sqrt(81) * 5 + 3").result, 48);
+  assert.equal(gizmoTools.convertUnits(100, "c", "f").result, 212);
+  assert.equal(gizmoTools.convertUnits(2, "km", "m").result, 2000);
+  assert.ok(gizmoTools.getSystemStats().cpus >= 1);
+
+  const dir = makeTempDir();
+  try {
+    const w = workspaceTools.writeFile(dir, "app.js", "const x = 1;\n");
+    assert.equal(w.canRevert, true);
+    const e = workspaceTools.editFile(dir, "app.js", "const x = 1;", "const x = 42;");
+    assert.match(e.diff, /- const x = 1;/);
+    assert.match(e.diff, /\+ const x = 42;/);
+    workspaceTools.revertFile(dir, "app.js");
+    assert.equal(workspaceTools.readFile(dir, "app.js").content, "const x = 1;\n");
+
+    const memDir = makeTempDir();
+    await gizmoTools.addMemory("User prefers Fast Mode by default", {}, memDir);
+    const found = await gizmoTools.searchMemory("Fast Mode", {}, memDir);
+    assert.equal(found.count, 1);
+    fs.rmSync(memDir, { recursive: true, force: true });
+
+    const events = [];
+    const goalRes = await dispatchDesktopTool(
+      "set_goal_plan",
+      { title: "Ship Desktop", steps: [{ text: "Build", status: "done" }, { text: "Test", status: "in_progress" }] },
+      { workspacePath: dir, settings: {}, onEvent: (ev) => events.push(ev) },
+    );
+    assert.equal(goalRes.ok, true);
+    assert.equal(events[0].type, "goal_plan");
+    assert.equal(events[0].plan.steps.length, 2);
+
+    const artRes = await dispatchDesktopTool(
+      "create_artifact",
+      { title: "Architecture Plan", kind: "markdown", content: "# Plan\nAll good." },
+      { workspacePath: dir, settings: {}, onEvent: (ev) => events.push(ev) },
+    );
+    assert.equal(artRes.ok, true);
+    assert.equal(events[1].type, "artifact");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

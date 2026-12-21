@@ -18,6 +18,17 @@ const EFFORTS = [
   { id: "max", label: "Max" },
 ];
 
+const SLASH_COMMANDS = [
+  { cmd: "/goal ", desc: "Set an autonomous coding/work goal with live step checklist" },
+  { cmd: "/plan ", desc: "Create a step-by-step implementation plan before editing" },
+  { cmd: "/review", desc: "Review current git changes for bugs & edge cases" },
+  { cmd: "/test", desc: "Run tests in the open workspace and diagnose failures" },
+  { cmd: "/research ", desc: "Multi-source web research with citations & artifact" },
+  { cmd: "/skydive ", desc: "Hand command directly to Hey Gizmo desktop control" },
+  { cmd: "/fast", desc: "Switch Agent Mode to instant Fast Mode" },
+  { cmd: "/human", desc: "Switch Agent Mode to Human-paced typing" },
+];
+
 export default function Composer({
   mode,
   value,
@@ -69,12 +80,48 @@ export default function Composer({
 
   const placeholder =
     mode === "code"
-      ? "Ask Gizmo to inspect files, write code, fix bugs, or run commands..."
-      : "Ask Gizmo to research, draft, plan, or synthesize documents...";
+      ? "Ask Gizmo to inspect files, edit code, or type /goal, /plan, /review, /test..."
+      : "Ask Gizmo to research, draft, create artifacts, or type /goal, /research, /skydive...";
+
+  const slashQuery = value.startsWith("/") && !value.includes(" ") ? value.toLowerCase() : null;
+  const slashMatches =
+    slashQuery !== null
+      ? SLASH_COMMANDS.filter((s) => s.cmd.trim().toLowerCase().startsWith(slashQuery))
+      : [];
 
   return (
     <div className="px-5 pb-5 pt-2">
-      <div className="mx-auto max-w-4xl rounded-2xl border border-white/[0.1] bg-[#121318] shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_12px_40px_rgba(0,0,0,0.45)] transition focus-within:border-white/[0.18]">
+      <div className="relative mx-auto max-w-4xl rounded-2xl border border-white/[0.1] bg-[#121318] shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_12px_40px_rgba(0,0,0,0.45)] transition focus-within:border-white/[0.18]">
+        {/* Slash Commands Autocomplete Popover */}
+        <AnimatePresence>
+          {slashMatches.length > 0 && (
+            <motion.div
+              initial={{ opacity: 0, y: 6, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 4, scale: 0.98 }}
+              transition={{ duration: 0.14, ease: [0.23, 1, 0.32, 1] }}
+              className="absolute bottom-full left-3 right-3 z-40 mb-2 overflow-hidden rounded-xl border border-white/[0.1] bg-[#14161d] p-1.5 shadow-2xl"
+            >
+              <div className="px-2.5 py-1 text-[10px] font-mono uppercase tracking-wider text-zinc-500">
+                Slash Commands
+              </div>
+              {slashMatches.map((item) => (
+                <button
+                  key={item.cmd}
+                  type="button"
+                  onClick={() => {
+                    onChange(item.cmd);
+                    textareaRef.current?.focus();
+                  }}
+                  className="flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left text-[12px] hover:bg-white/[0.06] transition"
+                >
+                  <span className="font-mono font-semibold accent-text">{item.cmd.trim()}</span>
+                  <span className="truncate text-zinc-400">{item.desc}</span>
+                </button>
+              ))}
+            </motion.div>
+          )}
+        </AnimatePresence>
         {/* Textarea */}
         <textarea
           ref={textareaRef}

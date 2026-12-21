@@ -31,11 +31,22 @@ contextBridge.exposeInMainWorld("gizmo", {
     ipcRenderer.invoke("workspace:files", { workspacePath, dir }),
   readWorkspaceFile: (workspacePath, relPath) =>
     ipcRenderer.invoke("workspace:read", { workspacePath, relPath }),
+  writeWorkspaceFile: (workspacePath, relPath, content) =>
+    ipcRenderer.invoke("workspace:write", { workspacePath, relPath, content }),
+  revertWorkspaceFile: (workspacePath, relPath) =>
+    ipcRenderer.invoke("workspace:revert", { workspacePath, relPath }),
   getGitInfo: (workspacePath) => ipcRenderer.invoke("workspace:git", { workspacePath }),
   getGitDiff: (workspacePath, relPath) =>
     ipcRenderer.invoke("workspace:diff", { workspacePath, relPath }),
   runCommand: (workspacePath, command) =>
     ipcRenderer.invoke("workspace:run", { workspacePath, command }),
+
+  // Gizmo Tools & Memory
+  getToolsCatalog: () => ipcRenderer.invoke("tools:catalog"),
+  runGizmoTool: (name, params) => ipcRenderer.invoke("tools:run", { name, params }),
+  listMemories: (query) => ipcRenderer.invoke("memory:list", { query }),
+  addMemory: (fact) => ipcRenderer.invoke("memory:add", { fact }),
+  deleteMemory: (id) => ipcRenderer.invoke("memory:delete", { id }),
 
   // Skills Studio
   listSkills: () => ipcRenderer.invoke("skills:list"),

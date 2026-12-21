@@ -5,6 +5,7 @@ import {
   Briefcase,
   Globe,
   Crosshair,
+  SquaresFour,
   FolderOpen,
   GitBranch,
   Plus,
@@ -16,10 +17,11 @@ import {
 } from "@phosphor-icons/react";
 
 const MODES = [
-  { id: "code", label: "Code Mode", sub: "Repo, diffs & shell", icon: Code },
-  { id: "work", label: "Work Mode", sub: "Docs, research & chat", icon: Briefcase },
+  { id: "code", label: "Code Mode", sub: "Repo, goals, diffs & shell", icon: Code },
+  { id: "work", label: "Work Mode", sub: "Docs, artifacts & research", icon: Briefcase },
   { id: "agent", label: "Agent Mode", sub: "Browser automation", icon: Globe },
   { id: "skydive", label: "Skydive", sub: "Hey Gizmo desktop", icon: Crosshair },
+  { id: "hub", label: "Gizmo Hub", sub: "All web tabs, tools & memory", icon: SquaresFour },
 ];
 
 export default function Sidebar({

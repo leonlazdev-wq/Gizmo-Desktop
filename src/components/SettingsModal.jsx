@@ -348,6 +348,20 @@ export default function SettingsModal({
 
                 <div>
                   <label className="block text-[11px] font-mono uppercase text-zinc-400 mb-2">
+                    Mode Switch &amp; UI Animations
+                  </label>
+                  <select
+                    value={draft.appearance?.motion || "full"}
+                    onChange={(e) => updateNested("appearance", "motion", e.target.value)}
+                    className="w-full rounded-lg border border-white/[0.09] bg-black/60 px-3 py-2 text-[12.5px] text-zinc-100"
+                  >
+                    <option value="full">Full Spring Animations (Recommended)</option>
+                    <option value="reduced">Reduced Motion (Instant transitions)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-mono uppercase text-zinc-400 mb-2">
                     Default Agent Typing Speed
                   </label>
                   <select

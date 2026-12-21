@@ -87,12 +87,25 @@ function readFile(workspaceRoot, relPath, startLine = 1, endLine = 400) {
   };
 }
 
+const { buildSimpleDiff } = require("./gizmo-tools");
+const _fileBackups = new Map();
+
 function writeFile(workspaceRoot, relPath, content) {
   const full = resolveWorkspacePath(workspaceRoot, relPath);
+  const existed = fs.existsSync(full);
+  const previous = existed ? fs.readFileSync(full, "utf8") : "";
+  _fileBackups.set(full, { existed, content: previous });
   fs.mkdirSync(path.dirname(full), { recursive: true });
   const text = String(content ?? "");
   fs.writeFileSync(full, text, "utf8");
-  return { path: relPath, bytes: Buffer.byteLength(text, "utf8") };
+  const { diff, changes } = buildSimpleDiff(previous, text, relPath);
+  return {
+    path: relPath,
+    bytes: Buffer.byteLength(text, "utf8"),
+    canRevert: true,
+    changes,
+    diff,
+  };
 }
 
 function editFile(workspaceRoot, relPath, target, replacement) {
@@ -106,9 +119,26 @@ function editFile(workspaceRoot, relPath, target, replacement) {
   if (!existing.includes(needle)) {
     throw new Error(`Target snippet not found in ${relPath}`);
   }
+  _fileBackups.set(full, { existed: true, content: existing });
   const updated = existing.replace(needle, String(replacement ?? ""));
   fs.writeFileSync(full, updated, "utf8");
-  return { path: relPath, replaced: true };
+  const { diff, changes } = buildSimpleDiff(existing, updated, relPath);
+  return { path: relPath, replaced: true, canRevert: true, changes, diff };
+}
+
+function revertFile(workspaceRoot, relPath) {
+  const full = resolveWorkspacePath(workspaceRoot, relPath);
+  const snap = _fileBackups.get(full);
+  if (!snap) {
+    throw new Error(`No recent edit backup found for ${relPath}`);
+  }
+  if (snap.existed) {
+    fs.writeFileSync(full, snap.content, "utf8");
+  } else if (fs.existsSync(full)) {
+    fs.unlinkSync(full);
+  }
+  _fileBackups.delete(full);
+  return { path: relPath, reverted: true };
 }
 
 function searchCode(workspaceRoot, query, maxMatches = 60) {
@@ -348,6 +378,8 @@ async function executeWorkspaceTool(name, params, workspaceRoot) {
         ok: true,
         result: editFile(workspaceRoot, args.path, args.target, args.replacement),
       };
+    case "revert_file":
+      return { ok: true, result: revertFile(workspaceRoot, args.path) };
     case "search_code":
       return { ok: true, result: searchCode(workspaceRoot, args.query) };
     case "run_command": {
@@ -372,6 +404,7 @@ module.exports = {
   readFile,
   writeFile,
   editFile,
+  revertFile,
   searchCode,
   runCommand,
   gitInfo,

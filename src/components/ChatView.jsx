@@ -68,11 +68,32 @@ function ToolCallCard({ call }) {
           {call.result && (
             <div>
               <div className="text-[10px] uppercase tracking-wider text-zinc-500 mb-1">
-                Output
+                {call.result?.result?.diff ? "Unified Diff" : "Output"}
               </div>
-              <pre className="max-h-56 overflow-y-auto text-zinc-400 whitespace-pre-wrap break-all">
-                {JSON.stringify(call.result, null, 2).slice(0, 4000)}
-              </pre>
+              {call.result?.result?.diff ? (
+                <pre className="max-h-56 overflow-y-auto whitespace-pre-wrap break-all">
+                  {String(call.result.result.diff)
+                    .split(/\r?\n/)
+                    .map((line, i) => (
+                      <div
+                        key={i}
+                        className={
+                          line.startsWith("+") && !line.startsWith("+++")
+                            ? "text-emerald-300 bg-emerald-500/10 px-1"
+                            : line.startsWith("-") && !line.startsWith("---")
+                              ? "text-rose-300 bg-rose-500/10 px-1"
+                              : "text-zinc-400 px-1"
+                        }
+                      >
+                        {line || " "}
+                      </div>
+                    ))}
+                </pre>
+              ) : (
+                <pre className="max-h-56 overflow-y-auto text-zinc-400 whitespace-pre-wrap break-all">
+                  {JSON.stringify(call.result, null, 2).slice(0, 4000)}
+                </pre>
+              )}
             </div>
           )}
         </div>
