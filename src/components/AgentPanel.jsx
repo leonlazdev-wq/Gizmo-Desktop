@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { PUBLIC_GIZMO_SERVER_URL } from "../lib/gizmo-server";
 import { motion } from "framer-motion";
 import {
   Globe,
@@ -65,7 +66,7 @@ export default function AgentPanel({ settings, onSaveSettings }) {
     refreshStatus();
   };
 
-  const serverBase = (settings?.gizmoServerUrl || "http://127.0.0.1:7861").replace(/\/+$/, "");
+  const serverBase = (settings?.gizmoServerUrl || PUBLIC_GIZMO_SERVER_URL).replace(/\/+$/, "");
 
   return (
     <div className="flex flex-1 flex-col overflow-y-auto p-6">

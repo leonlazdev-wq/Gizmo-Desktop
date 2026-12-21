@@ -4,6 +4,7 @@ const agentListeners = new Set();
 let turns = 0;
 const settings = {
   mode: "code", activeProvider: "gizmo", activeModel: "auto", effort: "medium", workspacePath: "",
+  gizmoServerUrl: "http://127.0.0.1:7861",
   code: { approvalMode: "auto_edit", contextBudgetChars: 72000 },
   appearance: { theme: "gizmo", accent: "cyan", motion: "reduced" },
   skydive: { continuousListening: false },

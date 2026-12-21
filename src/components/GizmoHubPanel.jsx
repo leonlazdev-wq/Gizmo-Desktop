@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { PUBLIC_GIZMO_SERVER_URL } from "../lib/gizmo-server";
 import { motion } from "framer-motion";
 import {
   SquaresFour,
@@ -56,7 +57,7 @@ export default function GizmoHubPanel({ settings }) {
   const [newFact, setNewFact] = useState("");
   const [memSearch, setMemSearch] = useState("");
 
-  const serverBase = (settings?.gizmoServerUrl || "http://127.0.0.1:7861").replace(/\/+$/, "");
+  const serverBase = (settings?.gizmoServerUrl || PUBLIC_GIZMO_SERVER_URL).replace(/\/+$/, "");
 
   const loadMemories = async (q = "") => {
     if (!window.gizmo) return;

@@ -14,7 +14,7 @@ const SESSIONS_PATH = path.join(DATA_DIR, "sessions.json");
 
 const DEFAULT_SETTINGS = {
   // Connections
-  gizmoServerUrl: "http://127.0.0.1:7861",
+  gizmoServerUrl: "https://gizmo-ai.com",
   gizmoUsername: "",
   gizmoRole: "", // "admin" | "user" | ""
   ollamaUrl: "http://127.0.0.1:11434",

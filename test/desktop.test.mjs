@@ -37,6 +37,7 @@ test("settings store merges and persists securely", () => {
   try {
     const def = settingsStore.loadSettings(dir);
     assert.equal(def.effort, "medium");
+    assert.equal(def.gizmoServerUrl, "https://gizmo-ai.com");
     assert.equal(def.skydive.wakeWord, "hey gizmo");
 
     const updated = settingsStore.saveSettings(

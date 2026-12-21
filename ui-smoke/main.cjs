@@ -33,6 +33,11 @@ app.whenReady().then(async () => {
   }
 
   await until("document.body.innerText.includes('What should we build?')");
+  await clickButton("Sign In", true);
+  await clickButton("Use public Gizmo");
+  await until("document.querySelector('[placeholder^=\"http://127.0.0.1:7861 or\"]')?.value === 'https://gizmo-ai.com'");
+  await js("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
+  await until("!document.querySelector('[placeholder^=\"http://127.0.0.1:7861 or\"]')");
   await clickButton("Settings", true);
   await until("Array.from(document.querySelectorAll('nav button')).some(b => b.textContent.trim() === 'Code Mode')");
   await clickButton("Code Mode", true);

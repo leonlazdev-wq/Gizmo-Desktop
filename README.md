@@ -47,7 +47,10 @@ npm run install:shortcut
 npm start
 ```
 
-The app launches in the background. Sign in to your Gizmo Server from Settings to use its models.
+The app launches in the background. Select **Sign In** to connect to
+**https://gizmo-ai.com**. New installations use the public address by default.
+If an existing installation points to localhost, choose **Use public Gizmo**
+in the sign-in dialog. You can still enter a different server address.
 On Wayland, allow the desktop sharing prompt when using Skydive.
 If the app fails to start, check `~/.local/state/gizmo-desktop/launch.log` or run
 `npm run start:fg` to see startup output in the terminal.

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
+import { PUBLIC_GIZMO_SERVER_URL } from "../lib/gizmo-server";
 import { motion } from "framer-motion";
 import {
   X,
@@ -36,7 +37,7 @@ export default function LoginModal({
   const serverOnline = authState?.serverOnline;
 
   const [serverUrl, setServerUrl] = useState(
-    settings?.gizmoServerUrl || "http://127.0.0.1:7861",
+    settings?.gizmoServerUrl || PUBLIC_GIZMO_SERVER_URL,
   );
   const [username, setUsername] = useState(currentUsername || "");
   const [password, setPassword] = useState("");
@@ -226,7 +227,7 @@ export default function LoginModal({
                       >
                         <Globe size={11} className="shrink-0" />
                         <span className="truncate">
-                          {settings?.gizmoServerUrl || "http://127.0.0.1:7861"}
+                          {settings?.gizmoServerUrl || PUBLIC_GIZMO_SERVER_URL}
                         </span>
                       </div>
                     </div>
@@ -338,6 +339,12 @@ export default function LoginModal({
                   placeholder="http://127.0.0.1:7861 or https://gizmo-ai.com"
                   className="gizmo-input w-full rounded-xl px-3 py-2 font-mono text-[12.5px]"
                 />
+                {serverUrl.trim().replace(/\/+$/, "") !== PUBLIC_GIZMO_SERVER_URL && (
+                  <button type="button" className="text-[12px] accent-text hover:underline"
+                    onClick={() => setServerUrl(PUBLIC_GIZMO_SERVER_URL)}>
+                    Use public Gizmo
+                  </button>
+                )}
               </div>
 
               <div className="space-y-1.5">
