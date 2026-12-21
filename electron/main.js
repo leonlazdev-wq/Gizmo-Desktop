@@ -42,6 +42,7 @@ const TRAY_ICON_PATH = path.join(__dirname, "..", "assets", "tray-icon.png");
 
 let mainWindow = null;
 let overlayWindow = null;
+let skydiveHudWindow = null;
 let tray = null;
 let activeChatAbort = null;
 let pendingToolApproval = null;
@@ -122,9 +123,92 @@ function createOverlayWindow() {
   return overlayWindow;
 }
 
+function createSkydiveHudWindow() {
+  if (skydiveHudWindow && !skydiveHudWindow.isDestroyed()) return skydiveHudWindow;
+  const primary = screen.getPrimaryDisplay();
+  const hudWidth = 640;
+  const hudHeight = 148;
+  const x = Math.round(primary.workArea.x + (primary.workArea.width - hudWidth) / 2);
+  const y = Math.round(primary.workArea.y + primary.workArea.height - hudHeight - 16);
+
+  skydiveHudWindow = new BrowserWindow({
+    x,
+    y,
+    width: hudWidth,
+    height: hudHeight,
+    transparent: true,
+    frame: false,
+    resizable: false,
+    skipTaskbar: true,
+    hasShadow: false,
+    alwaysOnTop: true,
+    icon: fs.existsSync(APP_ICON_PATH) ? APP_ICON_PATH : undefined,
+    webPreferences: {
+      preload: path.join(__dirname, "skydive-hud-preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  skydiveHudWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  skydiveHudWindow.loadFile(path.join(__dirname, "skydive-hud.html"));
+  skydiveHudWindow.on("closed", () => {
+    skydiveHudWindow = null;
+    sendOverlayCommand({ type: "edge_glow", active: false });
+  });
+  return skydiveHudWindow;
+}
+
+function isSkydiveHudVisible() {
+  return Boolean(
+    skydiveHudWindow && !skydiveHudWindow.isDestroyed() && skydiveHudWindow.isVisible(),
+  );
+}
+
+function openSkydiveHud({ minimizeMain = true, mode = "act", startListening = true, focusInput = false } = {}) {
+  const hud = createSkydiveHudWindow();
+  sendOverlayCommand({ type: "edge_glow", active: true });
+  if (minimizeMain && mainWindow && !mainWindow.isDestroyed() && !mainWindow.isMinimized()) {
+    try {
+      mainWindow.minimize();
+    } catch {
+      // Ignore
+    }
+  }
+  hud.show();
+  hud.focus();
+  const sendState = () => {
+    if (hud && !hud.isDestroyed()) {
+      hud.webContents.send("skydive:hudState", { mode, startListening, focusInput });
+    }
+  };
+  if (hud.webContents.isLoading()) {
+    hud.webContents.once("did-finish-load", sendState);
+  } else {
+    sendState();
+  }
+  return { ok: true };
+}
+
+function closeSkydiveHud({ restoreMain = true } = {}) {
+  if (skydiveEngine?.running) {
+    skydiveEngine.stop("Closed Skydive overlay");
+  }
+  sendOverlayCommand({ type: "clear" });
+  if (skydiveHudWindow && !skydiveHudWindow.isDestroyed()) {
+    skydiveHudWindow.close();
+    skydiveHudWindow = null;
+  }
+  if (restoreMain && mainWindow && !mainWindow.isDestroyed()) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  }
+  return { ok: true };
+}
+
 function sendOverlayCommand(cmd) {
   try {
-    if (cmd.type === "clear") {
+    if (cmd.type === "clear" || cmd.type === "clear_pointer" || cmd.type === "clear_drawings") {
       if (overlayWindow && !overlayWindow.isDestroyed()) {
         overlayWindow.webContents.send("skydive:overlay", cmd);
       }
@@ -133,7 +217,13 @@ function sendOverlayCommand(cmd) {
     const win = createOverlayWindow();
     if (win && !win.isDestroyed()) {
       win.showInactive();
-      win.webContents.send("skydive:overlay", cmd);
+      if (win.webContents.isLoading()) {
+        win.webContents.once("did-finish-load", () => {
+          if (!win.isDestroyed()) win.webContents.send("skydive:overlay", cmd);
+        });
+      } else {
+        win.webContents.send("skydive:overlay", cmd);
+      }
     }
   } catch {
     // Overlay is best-effort on restricted compositors
@@ -145,11 +235,11 @@ function registerHotkeys(settings) {
   const accel = settings?.skydive?.hotkey || "CommandOrControl+Shift+G";
   try {
     globalShortcut.register(accel, () => {
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        if (mainWindow.isMinimized()) mainWindow.restore();
-        mainWindow.show();
-        mainWindow.focus();
-        mainWindow.webContents.send("skydive:wake", { source: "hotkey" });
+      if (isSkydiveHudVisible()) {
+        closeSkydiveHud({ restoreMain: true });
+      } else {
+        openSkydiveHud({ minimizeMain: true, startListening: true, focusInput: true });
+        mainWindow?.webContents.send("skydive:wake", { source: "hotkey" });
       }
     });
   } catch {
@@ -196,6 +286,7 @@ function createMainWindow() {
   mainWindow.on("closed", () => {
     mainWindow = null;
     if (overlayWindow && !overlayWindow.isDestroyed()) overlayWindow.close();
+    if (skydiveHudWindow && !skydiveHudWindow.isDestroyed()) skydiveHudWindow.close();
   });
 
   registerHotkeys(settings);
@@ -222,9 +313,9 @@ function createTray() {
     const menu = Menu.buildFromTemplate([
       { label: "Open Gizmo Desktop", click: () => showAndMode(null) },
       {
-        label: 'Wake "Hey Gizmo" Skydive',
+        label: 'Launch "Hey Gizmo" Skydive Overlay',
         click: () => {
-          showAndMode("skydive");
+          openSkydiveHud({ minimizeMain: true, startListening: true, focusInput: true });
           mainWindow?.webContents.send("skydive:wake", { source: "tray" });
         },
       },
@@ -245,6 +336,18 @@ function createTray() {
 }
 
 app.whenReady().then(() => {
+  try {
+    const { session } = require("electron");
+    session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
+      if (["media", "audioCapture", "microphone", "clipboard-read"].includes(permission)) {
+        return callback(true);
+      }
+      callback(false);
+    });
+  } catch {
+    // Ignore if session handler unavailable
+  }
+
   desktopDriver = new DesktopDriver({
     electronScreen: screen,
     desktopCapturer,
@@ -253,8 +356,14 @@ app.whenReady().then(() => {
   skydiveEngine = new SkydiveEngine({
     driver: desktopDriver,
     sendOverlay: sendOverlayCommand,
+    isHudOpen: isSkydiveHudVisible,
     emitEvent: (evt) => {
-      mainWindow?.webContents.send("skydive:event", evt);
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send("skydive:event", evt);
+      }
+      if (skydiveHudWindow && !skydiveHudWindow.isDestroyed()) {
+        skydiveHudWindow.webContents.send("skydive:event", evt);
+      }
     },
     minimizeHost: () => {
       try {
@@ -771,6 +880,25 @@ ipcMain.handle("skydive:screenshot", async () => {
   } catch (err) {
     return { ok: false, error: err.message };
   }
+});
+
+ipcMain.handle("skydive:openHud", (_evt, opts = {}) => openSkydiveHud(opts));
+ipcMain.handle("skydive:closeHud", (_evt, opts = {}) => closeSkydiveHud(opts));
+ipcMain.handle("skydive:clearDrawings", () => {
+  skydiveEngine?.clearDrawings();
+  return { ok: true };
+});
+ipcMain.handle("skydive:draw", (_evt, { items } = {}) => {
+  if (Array.isArray(items) && items.length) {
+    sendOverlayCommand({ type: "draw", items });
+  }
+  return { ok: true };
+});
+
+ipcMain.handle("skydive:run", async (_evt, { goal, executionMode, provider, model, typingSpeed } = {}) => {
+  const settings = loadSettings();
+  skydiveEngine.run({ goal, settings, executionMode, provider, model, typingSpeed });
+  return { ok: true };
 });
 
 ipcMain.handle("skydive:start", async (_evt, { goal, executionMode, provider, model, typingSpeed }) => {

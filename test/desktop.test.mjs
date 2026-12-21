@@ -1398,3 +1398,127 @@ test("agent-loop intercepts false 'cannot run code / no environment access' refu
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("Skydive supports KDE Wayland portal, window minimization (e.g. Codeium), screen drawings & anywhere text, and Gizmo Server vision images", async () => {
+  const { isGnomeWayland } = require("../electron/skydive/opensky/gnome");
+  assert.equal(
+    isGnomeWayland({ WAYLAND_DISPLAY: "wayland-0", XDG_CURRENT_DESKTOP: "KDE" }),
+    true,
+  );
+  assert.equal(
+    isGnomeWayland({ WAYLAND_DISPLAY: "wayland-0", XDG_CURRENT_DESKTOP: "GNOME" }),
+    true,
+  );
+
+  // 1. Parse multi-drawing + text callout step
+  const drawStep = parseSkydiveAction(
+    JSON.stringify({
+      thought: "Highlighting the minimize button and adding an on-screen label.",
+      caption: "Pointing to minimize",
+      action: "finish",
+      text: "Drawn arrow and floating note on screen.",
+      drawings: [
+        { type: "arrow", x: 600, y: 200, to_x: 920, to_y: 40, color: "cyan", label: "Minimize" },
+        { type: "circle", x: 920, y: 40, radius: 24, color: "amber" },
+        { type: "text", x: 500, y: 180, text: "Click here to minimize!", color: "cyan", size: "lg" },
+        { type: "path", points: [[100, 100], [160, 140], [220, 120]], color: "emerald" },
+      ],
+    }),
+  );
+  assert.equal(drawStep.action, "finish");
+  assert.equal(drawStep.drawings.length, 4);
+  assert.equal(drawStep.drawings[2].type, "text");
+  assert.equal(drawStep.drawings[2].text, "Click here to minimize!");
+
+  // 2. SkydiveEngine executes minimize_window ("Can you minimize Codeium?") + keeps drawings visible when HUD is open
+  const overlayCmds = [];
+  const events = [];
+  const minimizedWindows = [];
+  let stepCall = 0;
+
+  const engine = new SkydiveEngine({
+    driver: {
+      getCapabilities: () => ({ platform: "linux", sessionType: "Wayland (KDE)", driverReady: true }),
+      captureScreen: async () => ({
+        dataUrl: "data:image/png;base64,iVBORw0KGgo=",
+        width: 1920,
+        height: 1080,
+      }),
+      minimizeWindow: async (win) => {
+        minimizedWindows.push(win);
+        return { ok: true, window: win };
+      },
+    },
+    sendOverlay: (cmd) => overlayCmds.push(cmd),
+    emitEvent: (ev) => events.push(ev),
+    isHudOpen: () => true,
+    chatCompletionFn: async ({ messages }) => {
+      stepCall++;
+      assert.equal(messages[1].imageDataUrl, "data:image/png;base64,iVBORw0KGgo=");
+      if (stepCall === 1) {
+        return JSON.stringify({
+          thought: "Codeium window is open, minimizing it now.",
+          caption: "Minimizing Codeium",
+          action: "minimize_window",
+          window: "Codeium",
+          drawings: [
+            { type: "text", x: 480, y: 120, text: "Minimizing Codeium...", color: "cyan", size: "md" },
+          ],
+        });
+      }
+      return JSON.stringify({
+        thought: "Codeium is minimized.",
+        caption: "Done",
+        action: "finish",
+        text: "Minimized Codeium for you.",
+      });
+    },
+  });
+
+  await engine.run({
+    goal: "Can you minimize Codeium?",
+    settings: { activeProvider: "gizmo", activeModel: "freellmapi:auto:best", skydive: { autoMinimize: false } },
+    executionMode: "act",
+  });
+
+  assert.deepEqual(minimizedWindows, ["Codeium"]);
+  assert.ok(overlayCmds.some((c) => c.type === "draw" && c.items[0].type === "text"));
+  assert.ok(!overlayCmds.some((c) => c.type === "clear_drawings"), "Persistent drawings should stay until cleared");
+  assert.ok(events.some((e) => e.type === "completed" && /Minimized Codeium/.test(e.summary)));
+
+  // 3. Verify provider-client forwards imageDataUrl as normalized images[] to /api/raw/chat
+  let capturedBody = null;
+  const mockServer = await startMockServer((record, res) => {
+    if (record.url === "/api/raw/chat") {
+      capturedBody = record.body;
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ content: "I see your desktop." }));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  try {
+    const out = await providerClient.chatCompletion({
+      settings: {
+        gizmoServerUrl: mockServer.url,
+        gizmoToken: "tok",
+        gizmoRole: "admin",
+        activeProvider: "gizmo",
+        activeModel: "freellmapi:auto:best",
+      },
+      provider: "gizmo",
+      model: "freellmapi:auto:best",
+      messages: [
+        { role: "system", content: "Vision test" },
+        { role: "user", content: "What is on screen?", imageDataUrl: "data:image/jpeg;base64,AAAA" },
+      ],
+    });
+    assert.equal(out, "I see your desktop.");
+    assert.ok(Array.isArray(capturedBody.images) && capturedBody.images.length === 1);
+    assert.equal(capturedBody.images[0].mime, "image/jpeg");
+    assert.equal(capturedBody.images[0].b64, "AAAA");
+  } finally {
+    await mockServer.close();
+  }
+});

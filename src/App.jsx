@@ -950,13 +950,27 @@ export default function App() {
                     audioLevel={audioLevel}
                     onToggleWake={() => toggleWake(false)}
                     skydiveEnabled={skydiveEnabled}
-                    onToggleSkydive={(next) =>
-                      setSkydiveEnabled((prev) =>
-                        typeof next === "boolean" ? next : !prev,
-                      )
-                    }
+                    onToggleSkydive={(next) => {
+                      const willEnable =
+                        typeof next === "boolean" ? next : !skydiveEnabled;
+                      setSkydiveEnabled(willEnable);
+                      if (willEnable) {
+                        window.gizmo?.openSkydiveHud?.({
+                          minimizeMain: true,
+                          startListening: true,
+                        });
+                      } else {
+                        window.gizmo?.closeSkydiveHud?.({ restoreMain: true });
+                      }
+                    }}
                     skydiveActive={Boolean(skydiveState?.running)}
-                    onOpenSkydiveControls={() => switchMode("skydive")}
+                    onOpenSkydiveControls={() => {
+                      setSkydiveEnabled(true);
+                      window.gizmo?.openSkydiveHud?.({
+                        minimizeMain: true,
+                        startListening: true,
+                      });
+                    }}
                     goalModeEnabled={goalModeEnabled}
                     onToggleGoalMode={(next) =>
                       setGoalModeEnabled((prev) =>

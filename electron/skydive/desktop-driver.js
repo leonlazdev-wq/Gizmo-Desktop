@@ -8,8 +8,27 @@
  * openApp, and focusWindow.
  */
 
+const fs = require("node:fs");
 const os = require("node:os");
+const path = require("node:path");
 const { spawn, execFile } = require("node:child_process");
+
+function isKdeDesktop(env = process.env) {
+  return String(env.XDG_CURRENT_DESKTOP || "").toUpperCase().includes("KDE");
+}
+
+function execFilePromise(file, args, options = {}) {
+  return new Promise((resolve, reject) => {
+    execFile(file, args, options, (err, stdout, stderr) => {
+      if (err) {
+        err.stdout = stdout;
+        err.stderr = stderr;
+        return reject(err);
+      }
+      resolve({ stdout, stderr });
+    });
+  });
+}
 
 function sleep(ms, signal) {
   return new Promise((resolve, reject) => {
@@ -97,6 +116,43 @@ class DesktopDriver {
   }
 
   async captureScreen(signal) {
+    // On KDE Plasma Wayland, Spectacle captures the full desktop silently with zero portal prompt
+    if (this.platform === "linux" && isKdeDesktop()) {
+      const tmpFile = path.join(
+        os.tmpdir(),
+        `gizmo-skydive-shot-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.png`,
+      );
+      try {
+        await execFilePromise("spectacle", ["-f", "-b", "-n", "-o", tmpFile], {
+          timeout: 6000,
+          signal,
+        });
+        if (fs.existsSync(tmpFile)) {
+          const buf = fs.readFileSync(tmpFile);
+          try {
+            fs.unlinkSync(tmpFile);
+          } catch {
+            // Ignore cleanup failure
+          }
+          if (buf.length > 0) {
+            const { width, height } = this.getDisplaySize();
+            return {
+              dataUrl: `data:image/png;base64,${buf.toString("base64")}`,
+              width,
+              height,
+              source: "kde_spectacle",
+            };
+          }
+        }
+      } catch {
+        try {
+          if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
+        } catch {
+          // Ignore
+        }
+      }
+    }
+
     if (this.desktopCapturer) {
       try {
         const { width, height } = this.getDisplaySize();
@@ -294,10 +350,206 @@ class DesktopDriver {
     return { pressed: combo };
   }
 
+  async _runKwinWindowAction(titleQuery, action, signal) {
+    const safeQuery = String(titleQuery || "")
+      .trim()
+      .toLowerCase()
+      .replace(/\\/g, "\\\\")
+      .replace(/"/g, '\\"');
+    if (!safeQuery) throw new Error("Window title is required");
+
+    const pluginName = `gizmo_skydive_win_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const scriptPath = path.join(os.tmpdir(), `${pluginName}.js`);
+    const jsBody = `
+      (function () {
+        var q = "${safeQuery}";
+        var list = (typeof workspace.windowList === "function")
+          ? workspace.windowList()
+          : (typeof workspace.clientList === "function" ? workspace.clientList() : []);
+        for (var i = 0; i < list.length; i++) {
+          var w = list[i];
+          var cap = String(w.caption || "").toLowerCase();
+          var res = String(w.resourceName || "").toLowerCase();
+          var cls = String(w.resourceClass || "").toLowerCase();
+          if (cap.indexOf(q) !== -1 || res.indexOf(q) !== -1 || cls.indexOf(q) !== -1) {
+            if ("${action}" === "minimize") {
+              w.minimized = true;
+            } else if ("${action}" === "maximize") {
+              w.minimized = false;
+              if (typeof w.setMaximize === "function") w.setMaximize(true, true);
+              workspace.activeWindow = w;
+            } else if ("${action}" === "focus") {
+              w.minimized = false;
+              workspace.activeWindow = w;
+            } else if ("${action}" === "close") {
+              if (typeof w.closeWindow === "function") w.closeWindow();
+            }
+            break;
+          }
+        }
+      })();
+    `;
+    fs.writeFileSync(scriptPath, jsBody, "utf8");
+    try {
+      const { stdout } = await execFilePromise(
+        "gdbus",
+        [
+          "call",
+          "--session",
+          "--dest",
+          "org.kde.KWin",
+          "--object-path",
+          "/Scripting",
+          "--method",
+          "org.kde.kwin.Scripting.loadScript",
+          scriptPath,
+          pluginName,
+        ],
+        { timeout: 4000, signal },
+      );
+      const idMatch = String(stdout || "").match(/(\d+)/);
+      if (!idMatch) throw new Error("KWin did not return a script id");
+      const scriptId = idMatch[1];
+      await execFilePromise(
+        "gdbus",
+        [
+          "call",
+          "--session",
+          "--dest",
+          "org.kde.KWin",
+          "--object-path",
+          `/Scripting/Script${scriptId}`,
+          "--method",
+          "org.kde.kwin.Script.run",
+        ],
+        { timeout: 4000, signal },
+      );
+      await execFilePromise(
+        "gdbus",
+        [
+          "call",
+          "--session",
+          "--dest",
+          "org.kde.KWin",
+          "--object-path",
+          "/Scripting",
+          "--method",
+          "org.kde.kwin.Scripting.unloadScript",
+          pluginName,
+        ],
+        { timeout: 4000, signal },
+      ).catch(() => {});
+      return { ok: true, action, window: titleQuery, via: "kwin_scripting" };
+    } finally {
+      try {
+        fs.unlinkSync(scriptPath);
+      } catch {
+        // Ignore
+      }
+    }
+  }
+
+  async _runWindowsWindowAction(titleQuery, action, signal) {
+    const safe = String(titleQuery || "").replace(/["'`$]/g, "").trim();
+    if (!safe) throw new Error("Window title is required");
+    const swCode = action === "minimize" ? 6 : action === "maximize" ? 3 : 9;
+    const ps =
+      action === "close"
+        ? `Get-Process | Where-Object { $_.MainWindowTitle -like '*${safe}*' -or $_.ProcessName -like '*${safe}*' } | ForEach-Object { $_.CloseMainWindow() | Out-Null }`
+        : `Add-Type -Name Win32Show -Namespace Gizmo -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);'; Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and ($_.MainWindowTitle -like '*${safe}*' -or $_.ProcessName -like '*${safe}*') } | ForEach-Object { [Gizmo.Win32Show]::ShowWindow($_.MainWindowHandle, ${swCode}) | Out-Null; if (${swCode} -ne 6) { [Gizmo.Win32Show]::SetForegroundWindow($_.MainWindowHandle) | Out-Null } }`;
+    await execFilePromise("powershell", ["-NoProfile", "-Command", ps], {
+      timeout: 5000,
+      signal,
+    }).catch(() => {});
+    return { ok: true, action, window: safe, via: "win32" };
+  }
+
+  async minimizeWindow(titleQuery, signal) {
+    const query = String(titleQuery || "").trim();
+    if (!query) throw new Error("Window title is required");
+    if (this.platform === "linux") {
+      if (isKdeDesktop()) {
+        try {
+          return await this._runKwinWindowAction(query, "minimize", signal);
+        } catch {
+          // Fall through to wmctrl/xdotool
+        }
+      }
+      try {
+        await execFilePromise("wmctrl", ["-r", query, "-b", "add,hidden"], { timeout: 4000, signal });
+        return { minimized: query, via: "wmctrl" };
+      } catch {
+        try {
+          await execFilePromise("xdotool", ["search", "--name", query, "windowminimize"], {
+            timeout: 4000,
+            signal,
+          });
+          return { minimized: query, via: "xdotool" };
+        } catch {
+          throw new Error(`Could not minimize "${query}" programmatically — click its minimize button instead.`);
+        }
+      }
+    }
+    if (this.platform === "win32") {
+      return this._runWindowsWindowAction(query, "minimize", signal);
+    }
+    return { minimized: query };
+  }
+
+  async maximizeWindow(titleQuery, signal) {
+    const query = String(titleQuery || "").trim();
+    if (!query) throw new Error("Window title is required");
+    if (this.platform === "linux") {
+      if (isKdeDesktop()) {
+        try {
+          return await this._runKwinWindowAction(query, "maximize", signal);
+        } catch {
+          // Fall through
+        }
+      }
+      await execFilePromise("wmctrl", ["-r", query, "-b", "add,maximized_vert,maximized_horz"], {
+        timeout: 4000,
+        signal,
+      });
+      return { maximized: query, via: "wmctrl" };
+    }
+    if (this.platform === "win32") {
+      return this._runWindowsWindowAction(query, "maximize", signal);
+    }
+    return { maximized: query };
+  }
+
+  async closeWindow(titleQuery, signal) {
+    const query = String(titleQuery || "").trim();
+    if (!query) throw new Error("Window title is required");
+    if (this.platform === "linux") {
+      if (isKdeDesktop()) {
+        try {
+          return await this._runKwinWindowAction(query, "close", signal);
+        } catch {
+          // Fall through
+        }
+      }
+      await execFilePromise("wmctrl", ["-c", query], { timeout: 4000, signal });
+      return { closed: query, via: "wmctrl" };
+    }
+    if (this.platform === "win32") {
+      return this._runWindowsWindowAction(query, "close", signal);
+    }
+    return { closed: query };
+  }
+
   async focusWindow(titleQuery, signal) {
     const query = String(titleQuery || "").trim();
     if (!query) throw new Error("Window title is required");
     if (this.platform === "linux") {
+      if (isKdeDesktop()) {
+        try {
+          return await this._runKwinWindowAction(query, "focus", signal);
+        } catch {
+          // Fall through
+        }
+      }
       return new Promise((resolve, reject) => {
         execFile("wmctrl", ["-a", query], { timeout: 4000, signal }, (err) => {
           if (!err) return resolve({ focused: query });
@@ -314,20 +566,7 @@ class DesktopDriver {
       });
     }
     if (this.platform === "win32") {
-      const safe = query.replace(/["'`$]/g, "");
-      await new Promise((resolve) => {
-        execFile(
-          "powershell",
-          [
-            "-NoProfile",
-            "-Command",
-            `(New-Object -ComObject WScript.Shell).AppActivate('${safe}')`,
-          ],
-          { timeout: 4000, signal },
-          () => resolve(),
-        );
-      });
-      return { focused: safe };
+      return this._runWindowsWindowAction(query, "focus", signal);
     }
     return { focused: query };
   }

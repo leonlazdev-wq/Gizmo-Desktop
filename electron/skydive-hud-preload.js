@@ -1,0 +1,18 @@
+const { contextBridge, ipcRenderer } = require("electron");
+
+function subscribe(channel, fn) {
+  const handler = (_evt, payload) => fn(payload);
+  ipcRenderer.on(channel, handler);
+  return () => ipcRenderer.removeListener(channel, handler);
+}
+
+contextBridge.exposeInMainWorld("skydiveHud", {
+  run: (payload) => ipcRenderer.invoke("skydive:run", payload),
+  stop: () => ipcRenderer.invoke("skydive:stop"),
+  approve: (approved) => ipcRenderer.invoke("skydive:approve", { approved }),
+  clearDrawings: () => ipcRenderer.invoke("skydive:clearDrawings"),
+  closeHud: (restoreMain = true) => ipcRenderer.invoke("skydive:closeHud", { restoreMain }),
+  getSettings: () => ipcRenderer.invoke("settings:get"),
+  onEvent: (fn) => subscribe("skydive:event", fn),
+  onHudState: (fn) => subscribe("skydive:hudState", fn),
+});

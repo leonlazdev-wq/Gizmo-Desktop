@@ -1231,6 +1231,22 @@ async function streamGemini({ apiKey, model, messages, effort, onToken, signal }
   return text;
 }
 
+function extractGizmoImages(messages) {
+  const images = [];
+  for (const m of Array.isArray(messages) ? messages : []) {
+    const url = String(m?.imageDataUrl || "").trim();
+    if (!url.startsWith("data:image/")) continue;
+    const match = url.match(/^data:(image\/[a-z0-9.+-]+);base64,(.+)$/i);
+    if (!match) continue;
+    images.push({
+      mime: match[1].toLowerCase(),
+      b64: match[2],
+      filename: `skydive-${images.length + 1}.${match[1].includes("png") ? "png" : "jpg"}`,
+    });
+  }
+  return images;
+}
+
 function formatRawChatMessages(messages) {
   const out = [];
   for (const m of Array.isArray(messages) ? messages : []) {
@@ -1405,6 +1421,7 @@ async function streamGizmoServer({ settings, model, messages, effort, onToken, o
   }
 
   // Admin accounts route strictly through /api/raw/chat (supports local:<gguf>, opencode:<muse>, xkiro:<id>, nvidia:<id>, etc.)
+  const images = extractGizmoImages(messages);
   const resp = await fetch(`${base}/api/raw/chat`, {
     method: "POST",
     headers: gizmoHeaders(settings, { "X-Gizmo-Client": "gizmo-desktop" }),
@@ -1413,6 +1430,7 @@ async function streamGizmoServer({ settings, model, messages, effort, onToken, o
       model: gizmoModel || undefined,
       routing: gizmoProvider !== "local" ? "selected-provider" : undefined,
       messages: formatRawChatMessages(messages),
+      images: images.length ? images : undefined,
       max_tokens: profile.maxTokens,
       temperature: profile.temperature,
       effort,

@@ -28,10 +28,14 @@ const symbols = {
 };
 
 function isGnomeWayland(env) {
+  const desktops = (env.XDG_CURRENT_DESKTOP || "")
+    .split(":")
+    .map((s) => s.trim().toUpperCase())
+    .filter(Boolean);
   return Boolean(
     env.WAYLAND_DISPLAY &&
     !env.HYPRLAND_INSTANCE_SIGNATURE &&
-    (env.XDG_CURRENT_DESKTOP || "").split(":").includes("GNOME"),
+    (desktops.includes("GNOME") || desktops.includes("KDE")),
   );
 }
 

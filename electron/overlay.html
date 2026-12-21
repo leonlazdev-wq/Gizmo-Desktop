@@ -2,10 +2,24 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <title>Gizmo Skydive Overlay</title>
+    <title>Gizmo Skydive Canvas Overlay</title>
     <link rel="stylesheet" href="./overlay.css" />
   </head>
   <body>
+    <div id="edge-glow" aria-hidden="true"></div>
+    <svg id="draw-svg" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true">
+      <defs>
+        <filter id="gizmo-glow" x="-25%" y="-25%" width="150%" height="150%">
+          <feGaussianBlur stdDeviation="2.5" result="blur" />
+          <feMerge>
+            <feMergeNode in="blur" />
+            <feMergeNode in="SourceGraphic" />
+          </feMerge>
+        </filter>
+      </defs>
+      <g id="draw-layer"></g>
+    </svg>
+    <div id="text-layer"></div>
     <div id="stage"></div>
     <script src="./overlay.js"></script>
   </body>
