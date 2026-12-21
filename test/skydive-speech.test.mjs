@@ -142,13 +142,15 @@ test("a microphone stream that arrives after speech startup fails is stopped", a
 
 test("multilingual voice session streams interim text and finalizes on a natural pause", async () => {
   let audioCallback;
+  let processorBufferSize;
   let now = 0;
   let stoppedTracks = 0;
   class FakeAudioContext {
     constructor() { this.sampleRate = 16000; }
     async resume() {}
     createMediaStreamSource() { return { connect() {} }; }
-    createScriptProcessor() {
+    createScriptProcessor(bufferSize) {
+      processorBufferSize = bufferSize;
       return {
         connect() {}, disconnect() {},
         set onaudioprocess(fn) { audioCallback = fn; },
@@ -168,6 +170,7 @@ test("multilingual voice session streams interim text and finalizes on a natural
     silenceMs: 300,
   });
   await session.start();
+  assert.equal(processorBufferSize, 2048);
   const frame = (value) => {
     const samples = new Float32Array(320).fill(value);
     audioCallback({ inputBuffer: { getChannelData: () => samples }, outputBuffer: { getChannelData: () => new Float32Array(320) } });

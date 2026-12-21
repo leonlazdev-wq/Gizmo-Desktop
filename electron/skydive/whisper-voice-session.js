@@ -1,6 +1,7 @@
 (function (root) {
   const SAMPLE_RATE = 16000;
   const FRAME_SAMPLES = 320;
+  const AUDIO_PROCESSOR_BUFFER_SIZE = 2048;
   const MAX_UTTERANCE_SAMPLES = 20 * SAMPLE_RATE;
 
   function downsample(input, inputRate) {
@@ -106,7 +107,7 @@
         this.context = new this.AudioContextType({ latencyHint: "interactive" });
         await this.context.resume();
         this.source = this.context.createMediaStreamSource(stream);
-        this.processor = this.context.createScriptProcessor(4096, 1, 1);
+        this.processor = this.context.createScriptProcessor(AUDIO_PROCESSOR_BUFFER_SIZE, 1, 1);
         this.processor.onaudioprocess = (event) => {
           event.outputBuffer.getChannelData(0).fill(0);
           this._audio(event.inputBuffer.getChannelData(0));
