@@ -199,9 +199,13 @@ function startSpeechRecognition() {
           if (event.results[i].isFinal) finalText += piece;
           else interim += piece;
         }
-        if (interim.trim() && !isWorking) setStatus(`Hearing: "${interim.trim()}"`, "listening");
+        if (interim.trim() && !isWorking) {
+          cmdInput.value = interim.trim();
+          setStatus(`Hearing: "${interim.trim()}"`, "listening");
+        }
         if (!finalText.trim()) return;
         const spoken = finalText.trim();
+        cmdInput.value = "";
         if (/^(?:stop|cancel|abort|never\s*mind)$/i.test(spoken)) {
           window.skydiveHud?.stop();
         } else if (/^clear(?:\s+(?:screen|drawings|annotations))?$/i.test(spoken)) {
