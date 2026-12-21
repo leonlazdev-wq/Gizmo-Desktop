@@ -4,6 +4,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
@@ -11,10 +12,16 @@ const settingsStore = require("../electron/settings-store");
 const secretsStore = require("../electron/secrets-store");
 const providerClient = require("../electron/provider-client");
 const skillsStore = require("../electron/skills-store");
+const systemPrompt = require("../electron/system-prompt");
 const workspaceTools = require("../electron/workspace-tools");
 const { parseSkydiveAction, SkydiveEngine } = require("../electron/skydive/engine");
 const { DesktopDriver } = require("../electron/skydive/desktop-driver");
-const { extractToolCall, dispatchDesktopTool } = require("../electron/agent-loop");
+const {
+  getToolSpecsForMode,
+  extractToolCall,
+  dispatchDesktopTool,
+  runAgentTurn,
+} = require("../electron/agent-loop");
 const gizmoTools = require("../electron/gizmo-tools");
 const { parseWakeCommand } = await import("../src/lib/wakeword.js");
 
@@ -286,7 +293,11 @@ async function startMockServer(handler) {
   return {
     url: `http://127.0.0.1:${port}`,
     requests,
-    close: () => new Promise((resolve) => server.close(resolve)),
+    close: () =>
+      new Promise((resolve) => {
+        server.closeAllConnections?.();
+        server.close(resolve);
+      }),
   };
 }
 
@@ -701,5 +712,506 @@ test("non-admin user NEVER receives Home PC Qwen/Muse/Admin models and routes cl
     assert.ok(!expired.groups.some((g) => g.models.some((m) => m.provider === "gizmo")));
   } finally {
     await Promise.all([gizmoServer.close(), ollamaServer.close()]);
+  }
+});
+
+test("discoverModels strips discontinued Zen Muse Spark 1.3 models while preserving active models", async () => {
+  const gizmoServer = await startMockServer((req, res) => {
+    if (req.url === "/api/me") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ username: "Leon", role: "admin" }));
+      return;
+    }
+    if (req.url === "/api/models") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          models: [{ filename: "Qwen3-32B-Instruct-Q4_K_M.gguf", label: "Qwen3 32B", loaded: true }],
+        }),
+      );
+      return;
+    }
+    if (req.url === "/api/providers/catalog") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          providers: [
+            { id: "opencode", name: "OpenCode Zen", configured: true, enabled: true },
+            { id: "openrouter", name: "OpenRouter", configured: true, enabled: true },
+            { id: "nvidia", name: "NVIDIA NIM", configured: true, enabled: true },
+          ],
+          opencode: {
+            models: [
+              { id: "muse-spark-1.3-contributor-free", label: "Muse Spark 1.3 Contributor Free (Zen, free)" },
+              { id: "muse-spark-1.3", label: "Muse Spark 1.3 (Zen)" },
+              { id: "grok-4.1-fast", label: "Grok 4.1 Fast (Zen)" },
+              { id: "big-pickle", label: "Big Pickle (Zen, free)" },
+              { id: "muse-spark-v2", label: "Muse Spark v2" },
+            ],
+          },
+          openrouter: {
+            models: [
+              { id: "meta/muse-spark-1.3", label: "Muse Spark 1.3 (OpenRouter)" },
+            ],
+          },
+          nvidia: {
+            models: [
+              { id: "meta/llama-3.3-70b-instruct", label: "Llama 3.3 70B (NIM)" },
+              { id: "muse-spark-1.3-contributor-free", label: "Muse Spark 1.3 Contributor Free (Zen, free)" },
+            ],
+          },
+        }),
+      );
+      return;
+    }
+    if (req.url === "/api/cli/providers") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          providers: [
+            {
+              id: "opencode",
+              label: "OpenCode",
+              models: [
+                { id: "muse-spark-1.3-contributor-free", label: "Muse Spark 1.3 Contributor Free (Zen, free)" },
+                { id: "muse-spark-1.3", label: "Muse Spark 1.3 (Zen)" },
+                { id: "laguna-s-2.1-free", label: "Laguna S 2.1 Free (Zen)" },
+              ],
+            },
+          ],
+        }),
+      );
+      return;
+    }
+    res.writeHead(404).end();
+  });
+
+  try {
+    assert.equal(
+      providerClient.isDiscontinuedModel("muse-spark-1.3-contributor-free", "Muse Spark 1.3 Contributor Free (Zen, free)"),
+      true,
+    );
+    assert.equal(providerClient.isDiscontinuedModel("muse-spark-1.3", "Muse Spark 1.3 (Zen)"), true);
+    assert.equal(providerClient.isDiscontinuedModel("opencode:muse-spark-1.3", "Muse Spark 1.3 (Zen)"), true);
+    assert.equal(providerClient.isDiscontinuedModel("grok-4.1-fast", "Grok 4.1 Fast (Zen)"), false);
+    assert.equal(providerClient.isDiscontinuedModel("meta/muse-spark-1.3", "Muse Spark 1.3 (OpenRouter)"), false);
+
+    const discovered = await providerClient.discoverModels({
+      gizmoServerUrl: gizmoServer.url,
+      gizmoToken: "tok-admin",
+      gizmoRole: "admin",
+      ollamaUrl: "",
+      llamaServerUrl: "",
+      lmStudioUrl: "",
+    });
+
+    const allModels = discovered.groups.flatMap((g) => g.models);
+    const allIds = allModels.map((m) => m.id);
+    const allLabels = allModels.map((m) => m.label);
+
+    assert.ok(
+      !allIds.some((id) => /^(opencode:)?muse-spark-1\.3(-contributor-free)?$/i.test(id)),
+      `Discontinued Zen IDs leaked: ${allIds.join(", ")}`,
+    );
+    assert.ok(
+      !allLabels.some((lbl) => /Muse Spark 1\.3 Contributor Free|Muse Spark 1\.3 \(Zen\)/i.test(lbl)),
+      `Discontinued Zen labels leaked: ${allLabels.join(", ")}`,
+    );
+
+    // Active models remain available
+    assert.ok(allIds.includes("opencode:grok-4.1-fast"));
+    assert.ok(allIds.includes("opencode:big-pickle"));
+    assert.ok(allIds.includes("opencode:muse-spark-v2"));
+    assert.ok(allIds.includes("opencode:laguna-s-2.1-free"));
+    assert.ok(allIds.includes("openrouter:meta/muse-spark-1.3"));
+    assert.ok(allIds.includes("nvidia:meta/llama-3.3-70b-instruct"));
+  } finally {
+    await gizmoServer.close();
+  }
+});
+
+test("upgraded workspace tools: read_file ranges, edit_file hints, atomic multi_edit, grep_search, find_files, file_outline, and git tools", async () => {
+  const dir = makeTempDir();
+  try {
+    // 1. WORKSPACE_TOOL_SPECS integrity
+    const specNames = new Set(workspaceTools.WORKSPACE_TOOL_SPECS.map((s) => s.name));
+    for (const required of [
+      "read_file",
+      "edit_file",
+      "multi_edit",
+      "grep_search",
+      "find_files",
+      "file_outline",
+      "git_status",
+      "git_diff",
+      "git_log",
+    ]) {
+      assert.ok(specNames.has(required), `Missing tool spec: ${required}`);
+    }
+
+    // 2. read_file line range + 1-based numbering + raw content compatibility
+    const manyLines = Array.from({ length: 1200 }, (_, i) => `const line_${i + 1} = ${i + 1};`).join("\n") + "\n";
+    workspaceTools.writeFile(dir, "src/big.js", manyLines);
+    const slice = workspaceTools.readFile(dir, "src/big.js", 10, 14);
+    assert.equal(slice.startLine, 10);
+    assert.equal(slice.endLine, 14);
+    assert.equal(slice.totalLines, 1201);
+    assert.match(slice.numberedContent, /^\s*10 \| const line_10 = 10;/m);
+    assert.match(slice.numberedContent, /^\s*14 \| const line_14 = 14;/m);
+
+    const truncatedRead = workspaceTools.readFile(dir, "src/big.js");
+    assert.equal(truncatedRead.truncated, true);
+    assert.ok(truncatedRead.truncationNotice);
+
+    // 3. edit_file mismatch returns closest matching line hints
+    const sampleJs = [
+      "export class Calculator {",
+      "  computeTotal(items) {",
+      "    return items.reduce((sum, n) => sum + n, 0);",
+      "  }",
+      "}",
+      "",
+      "export function formatCurrency(value) {",
+      "  return `$${value.toFixed(2)}`;",
+      "}",
+      "",
+    ].join("\n");
+    workspaceTools.writeFile(dir, "src/calc.js", sampleJs);
+
+    assert.throws(
+      () => workspaceTools.editFile(dir, "src/calc.js", "  computeTotal(items) {\n    return items.wrong();", "x"),
+      (err) => {
+        assert.match(err.message, /not found/i);
+        assert.match(err.message, /Closest matching lines/i);
+        assert.match(err.message, /lines?\s+\d+/i);
+        assert.match(err.message, /computeTotal/);
+        return true;
+      },
+    );
+
+    // 4. multi_edit atomic rollback on partial mismatch (edit #1 valid, edit #2 fails)
+    assert.throws(
+      () =>
+        workspaceTools.multiEdit(dir, "src/calc.js", [
+          { target: "sum + n, 0", replacement: "sum + Number(n), 0" },
+          { target: "NON_EXISTENT_SNIPPET_XYZ", replacement: "noop" },
+        ]),
+      /no changes written/i,
+    );
+    assert.equal(workspaceTools.readFile(dir, "src/calc.js").content, sampleJs, "multi_edit must not partially write");
+
+    // 5. multi_edit atomic success + unified diff + revert
+    const me = workspaceTools.multiEdit(dir, "src/calc.js", [
+      { target: "sum + n, 0", replacement: "sum + Number(n), 0" },
+      { target: "value.toFixed(2)", replacement: "Number(value).toFixed(2)" },
+    ]);
+    assert.equal(me.replaced, true);
+    assert.equal(me.editsApplied, 2);
+    assert.equal(me.canRevert, true);
+    assert.match(me.diff, /-\s+return items\.reduce/);
+    assert.match(me.diff, /\+\s+.*Number\(n\)/);
+    workspaceTools.revertFile(dir, "src/calc.js");
+    assert.equal(workspaceTools.readFile(dir, "src/calc.js").content, sampleJs);
+
+    // 6. grep_search (regex, ext, glob, context_lines, skips node_modules and binary files)
+    workspaceTools.writeFile(dir, "src/helper.py", "def helper_alpha():\n    return 42\n\nclass Engine:\n    def run(self):\n        pass\n");
+    workspaceTools.writeFile(dir, "src/styles.css", ".card-panel {\n  display: flex;\n}\n");
+    fs.mkdirSync(path.join(dir, "node_modules/pkg"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "node_modules/pkg/ignored.js"), "computeTotal ignored\n");
+    fs.writeFileSync(path.join(dir, "src/blob.bin"), Buffer.from([0x63, 0x6f, 0x00, 0x6d, 0x70]));
+
+    const grepRes = workspaceTools.grepSearch(dir, "computeTotal\\(", {
+      regex: true,
+      ext: "js",
+      contextLines: 1,
+    });
+    assert.equal(grepRes.matches.length, 1);
+    assert.equal(grepRes.matches[0].path, "src/calc.js");
+    assert.equal(grepRes.matches[0].line, 2);
+    assert.ok(Array.isArray(grepRes.matches[0].context) && grepRes.matches[0].context.length === 3);
+
+    const globGrep = workspaceTools.grepSearch(dir, "helper_alpha", { glob: "src/*.py" });
+    assert.equal(globGrep.matches.length, 1);
+    assert.equal(globGrep.matches[0].path, "src/helper.py");
+
+    // 7. find_files glob + substring + skips ignored dirs
+    const foundJs = workspaceTools.findFiles(dir, "*.js");
+    assert.deepEqual(
+      foundJs.files.map((f) => f.path),
+      ["src/big.js", "src/calc.js"],
+    );
+    const foundSub = workspaceTools.findFiles(dir, "helper");
+    assert.deepEqual(
+      foundSub.files.map((f) => f.path),
+      ["src/helper.py"],
+    );
+
+    // 8. file_outline for JS and Python
+    const jsOutline = workspaceTools.fileOutline(dir, "src/calc.js");
+    const jsNames = jsOutline.symbols.map((s) => s.name);
+    assert.ok(jsNames.includes("Calculator"), `Expected Calculator in ${jsNames}`);
+    assert.ok(jsNames.includes("computeTotal"), `Expected computeTotal in ${jsNames}`);
+    assert.ok(jsNames.includes("formatCurrency"), `Expected formatCurrency in ${jsNames}`);
+
+    const pyOutline = workspaceTools.fileOutline(dir, "src/helper.py");
+    const pyNames = pyOutline.symbols.map((s) => s.name);
+    assert.ok(pyNames.includes("helper_alpha"), `Expected helper_alpha in ${pyNames}`);
+    assert.ok(pyNames.includes("Engine"), `Expected Engine in ${pyNames}`);
+
+    // 9. git_status, git_diff, git_log, getWorkspaceSnapshot on an isolated temp git repo
+    const git = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" });
+    git("init", "-b", "main");
+    git("config", "user.name", "Test Runner");
+    git("config", "user.email", "test@example.invalid");
+    git("add", ".");
+    git("commit", "-m", "Initial fixture commit");
+
+    // Make unstaged edit + untracked file
+    workspaceTools.editFile(dir, "src/helper.py", "return 42", "return 99");
+    workspaceTools.writeFile(dir, "src/new_note.md", "# Note\n");
+
+    const status = await workspaceTools.gitInfo(dir);
+    assert.equal(status.isRepo, true);
+    assert.equal(status.branch, "main");
+    assert.equal(status.unstagedCount, 1);
+    assert.equal(status.untrackedCount, 1);
+
+    const diff = await workspaceTools.gitDiff(dir, "src/helper.py");
+    assert.equal(diff.ok, true);
+    assert.match(diff.diff, /-    return 42/);
+    assert.match(diff.diff, /\+    return 99/);
+
+    const log = await workspaceTools.gitLog(dir, 5);
+    assert.equal(log.ok, true);
+    assert.equal(log.count, 1);
+    assert.match(log.commits[0].message, /Initial fixture commit/);
+
+    const snap = await workspaceTools.getWorkspaceSnapshot(dir);
+    assert.equal(snap.isGitRepo, true);
+    assert.equal(snap.branch, "main");
+    assert.equal(snap.dirtyCount, 2);
+    assert.ok(snap.topLevel.includes("src/"));
+
+    const viaDispatch = await workspaceTools.executeWorkspaceTool("git_status", {}, dir);
+    assert.equal(viaDispatch.ok, true);
+    assert.equal(viaDispatch.result.branch, "main");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("skills-store loads >= 14 built-in skills with valid categories, modes, and prompts", () => {
+  const dir = makeTempDir();
+  try {
+    assert.ok(skillsStore.BUILTIN_SKILLS.length >= 14, `Expected >= 14 built-in skills, got ${skillsStore.BUILTIN_SKILLS.length}`);
+    const list = skillsStore.listSkills(dir);
+    const builtIns = list.filter((s) => s.builtIn === true);
+    assert.ok(builtIns.length >= 14);
+
+    const validCats = new Set(skillsStore.VALID_CATEGORIES);
+    const validModes = new Set(skillsStore.VALID_MODES);
+    for (const skill of builtIns) {
+      assert.ok(skill.id && skill.slug && skill.name && skill.description, `Missing metadata on ${skill.id}`);
+      assert.ok(validCats.has(skill.category), `Invalid category ${skill.category} on ${skill.id}`);
+      assert.ok(validModes.has(skill.mode), `Invalid mode ${skill.mode} on ${skill.id}`);
+      assert.ok(typeof skill.prompt === "string" && skill.prompt.trim().length > 40, `Prompt too short on ${skill.id}`);
+      assert.equal(skill.instructions, skill.prompt);
+    }
+
+    const codeActive = skillsStore.getActiveSkills(dir, { mode: "code" });
+    const workActive = skillsStore.getActiveSkills(dir, { mode: "work" });
+    assert.ok(codeActive.length > 0);
+    assert.ok(workActive.length > 0);
+    assert.ok(codeActive.every((s) => s.enabled && (s.mode === "code" || s.mode === "both")));
+    assert.ok(workActive.every((s) => s.enabled && (s.mode === "work" || s.mode === "both")));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("system-prompt buildSystemPrompt renders all tool specs, Code vs Work guidance, auto-browser, Skydive/Goal flags, and active skills", () => {
+  const codeSpecs = getToolSpecsForMode("code", { skydiveEnabled: true });
+  const customSkills = [
+    {
+      name: "Code Only Skill",
+      category: "engineering",
+      mode: "code",
+      enabled: true,
+      description: "Verify diffs tightly.",
+      prompt: "Always inspect git_diff before finishing.",
+    },
+    {
+      name: "Work Only Skill",
+      category: "research",
+      mode: "work",
+      enabled: true,
+      description: "Cite sources.",
+      prompt: "Include inline URLs for every claim.",
+    },
+  ];
+
+  const codePrompt = systemPrompt.buildSystemPrompt({
+    mode: "code",
+    repoPath: "/workspace/demo",
+    repoSnapshot: { branch: "main", dirtyCount: 1, topLevel: ["src/", "package.json"] },
+    activeSkills: customSkills,
+    toolSpecs: codeSpecs,
+    skydiveEnabled: true,
+    browserAgentEnabled: true,
+    goalModeEnabled: true,
+    approvalMode: "auto_edit",
+    effort: "high",
+    osPlatform: "linux",
+    username: "Leon",
+    role: "admin",
+  });
+
+  // Every tool spec name must be rendered
+  for (const spec of codeSpecs) {
+    assert.ok(codePrompt.includes(`\`${spec.name}\``), `Prompt missing tool spec: ${spec.name}`);
+  }
+  assert.match(codePrompt, /CODE MODE/);
+  assert.match(codePrompt, /Code Mode Engineering Workflow/);
+  assert.match(codePrompt, /Auto-Activating Agent Browser/);
+  assert.match(codePrompt, /ARMED/);
+  assert.match(codePrompt, /browser_test_feature/);
+  assert.match(codePrompt, /Skydive Desktop Control \(ENABLED\)/);
+  assert.match(codePrompt, /Goal Mode \(ACTIVE\)/);
+  assert.match(codePrompt, /Git branch: main \(1 changed file\)/);
+  assert.match(codePrompt, /Code Only Skill/);
+  assert.ok(!codePrompt.includes("Work Only Skill"), "Code prompt must filter out work-only skills");
+
+  // Work mode without Skydive/Goal/armed browser
+  const workSpecs = getToolSpecsForMode("work", { skydiveEnabled: false });
+  assert.ok(workSpecs.some((s) => s.name === "browser_research"));
+  assert.ok(!workSpecs.some((s) => s.name === "skydive_run"));
+
+  const workPrompt = systemPrompt.buildSystemPrompt({
+    mode: "work",
+    activeSkills: customSkills,
+    toolSpecs: workSpecs,
+    skydiveEnabled: false,
+    browserAgentEnabled: false,
+    goalModeEnabled: false,
+    effort: "medium",
+  });
+
+  assert.match(workPrompt, /WORK MODE/);
+  assert.match(workPrompt, /Work Mode Workflow/);
+  assert.match(workPrompt, /automatically/i);
+  assert.match(workPrompt, /Skydive is currently off/i);
+  assert.ok(!workPrompt.includes("Goal Mode (ACTIVE)"));
+  assert.match(workPrompt, /Work Only Skill/);
+  assert.ok(!workPrompt.includes("Code Only Skill"), "Work prompt must filter out code-only skills");
+});
+
+test("agent-loop auto-browser tools emit browser_activated and browser_update events", async () => {
+  const site = await startMockServer((req, res) => {
+    res.writeHead(200, { "Content-Type": "text/html" });
+    res.end("<!doctype html><html><head><title>Demo App</title></head><body><h1>Hello Browser</h1><p>Status OK</p></body></html>");
+  });
+
+  try {
+    // 1. Direct dispatchDesktopTool with local HTTP fallback
+    const events = [];
+    const res = await dispatchDesktopTool(
+      "browser_test_feature",
+      { url: site.url, instructions: "Check landing heading", check_console: true },
+      { workspacePath: "", settings: {}, onEvent: (ev) => events.push(ev) },
+    );
+    assert.equal(res.ok, true);
+    assert.equal(events[0].type, "browser_activated");
+    assert.equal(events[0].tool, "browser_test_feature");
+    assert.equal(events[0].status, "running");
+    assert.equal(events[0].url, site.url);
+
+    const updateEv = events.find((e) => e.type === "browser_update");
+    assert.ok(updateEv, "Expected browser_update event");
+    assert.equal(updateEv.status, "done");
+    assert.equal(updateEv.title, "Demo App");
+
+    // 2. Full runAgentTurn emitting <tool_call> for browser_test_feature with mock BrowserWindow
+    const turnEvents = [];
+    class FakeBrowserWindow {
+      constructor() {
+        this._listeners = {};
+        this._destroyed = false;
+        this.webContents = {
+          on: (evt, fn) => {
+            this._listeners[evt] = fn;
+          },
+          executeJavaScript: async () => ({
+            title: "Mocked UI",
+            finalUrl: site.url,
+            text: "Rendered cleanly",
+            headings: ["Mocked UI"],
+            buttons: ["Save"],
+            inputs: [],
+            links: [],
+          }),
+          capturePage: async () => ({
+            isEmpty: () => false,
+            resize: () => ({ toDataURL: () => "data:image/png;base64,iVBORw0KGgo=" }),
+          }),
+        };
+      }
+      async loadURL() {}
+      getTitle() {
+        return "Mocked UI";
+      }
+      isDestroyed() {
+        return this._destroyed;
+      }
+      destroy() {
+        this._destroyed = true;
+      }
+    }
+
+    let roundIdx = 0;
+    const turnResult = await runAgentTurn({
+      settings: {},
+      mode: "code",
+      provider: "mock",
+      model: "mock-model",
+      userMessage: "Verify my local page",
+      BrowserWindowCtor: FakeBrowserWindow,
+      onEvent: (ev) => turnEvents.push(ev),
+      chatCompletionFn: async () => {
+        roundIdx++;
+        if (roundIdx === 1) {
+          return `<tool_call>{"tool":"browser_test_feature","params":{"url":"${site.url}","check_console":true}}</tool_call>`;
+        }
+        return "Verified the page renders cleanly with zero console errors.";
+      },
+    });
+
+    assert.match(turnResult.reply, /Verified the page/);
+    const activated = turnEvents.find((e) => e.type === "browser_activated");
+    assert.ok(activated, "runAgentTurn must emit browser_activated when browser tool runs");
+    assert.equal(activated.tool, "browser_test_feature");
+
+    const updated = turnEvents.find((e) => e.type === "browser_update");
+    assert.ok(updated, "runAgentTurn must emit browser_update when browser tool completes");
+    assert.equal(updated.status, "done");
+    assert.equal(updated.title, "Mocked UI");
+    assert.equal(updated.screenshot, "data:image/png;base64,iVBORw0KGgo=");
+    assert.deepEqual(updated.consoleErrors, []);
+
+    // 3. skydive_run emits skydive_activated
+    const skyEvents = [];
+    const skyRes = await dispatchDesktopTool(
+      "skydive_run",
+      { goal: "Open calculator" },
+      {
+        settings: {},
+        onEvent: (ev) => skyEvents.push(ev),
+        skydiveHandlers: { run: async ({ goal }) => ({ started: true, goal }) },
+      },
+    );
+    assert.equal(skyRes.ok, true);
+    assert.equal(skyEvents[0].type, "skydive_activated");
+    assert.equal(skyEvents[0].goal, "Open calculator");
+  } finally {
+    await site.close();
   }
 });

@@ -3,6 +3,8 @@ import { motion } from "framer-motion";
 import { marked } from "marked";
 import {
   TerminalWindow,
+  Globe,
+  Crosshair,
   CheckCircle,
   WarningCircle,
   CircleNotch,
@@ -11,7 +13,10 @@ import {
   Check,
   ArrowCounterClockwise,
   ArrowUpRight,
+  FileText,
+  Image,
 } from "@phosphor-icons/react";
+import GizmoLogo from "./GizmoLogo";
 
 marked.setOptions({ breaks: true, gfm: true });
 
@@ -26,22 +31,45 @@ function diffStats(diffStr) {
   return { add, del };
 }
 
-function ToolCallCard({ call, onRevertFile }) {
+function isBrowserTool(name) {
+  return (
+    name === "browser_test_feature" ||
+    name === "browser_research" ||
+    name === "agent_browser_run"
+  );
+}
+
+function isSkydiveTool(name) {
+  return String(name || "").startsWith("skydive");
+}
+
+function ToolCallCard({ call, onRevertFile, onOpenInspectorTab }) {
   const [open, setOpen] = useState(Boolean(call.result?.result?.diff));
+  const browserCall = isBrowserTool(call.tool);
+  const skydiveCall = isSkydiveTool(call.tool);
+
   const statusIcon =
     call.status === "running" ? (
-      <CircleNotch size={14} className="animate-spin accent-text" />
+      <CircleNotch size={14} className="animate-spin accent-text shrink-0" />
     ) : call.status === "error" ? (
-      <WarningCircle size={14} className="text-rose-400" />
+      <WarningCircle size={14} className="text-rose-400 shrink-0" />
     ) : (
-      <CheckCircle size={14} className="text-emerald-400" />
+      <CheckCircle size={14} className="text-emerald-400 shrink-0" />
     );
+
+  const ToolIcon = browserCall
+    ? Globe
+    : skydiveCall
+      ? Crosshair
+      : TerminalWindow;
 
   const summaryArg =
     call.params?.path ||
-    call.params?.command ||
-    call.params?.query ||
     call.params?.url ||
+    call.params?.query_or_url ||
+    call.params?.command ||
+    call.params?.task ||
+    call.params?.query ||
     call.params?.title ||
     call.params?.dir ||
     "";
@@ -52,7 +80,9 @@ function ToolCallCard({ call, onRevertFile }) {
     <div
       className="my-2 overflow-hidden rounded-xl border"
       style={{
-        borderColor: "var(--border-subtle)",
+        borderColor: browserCall
+          ? "var(--accent-border)"
+          : "var(--border-subtle)",
         backgroundColor: "var(--bg-secondary)",
       }}
     >
@@ -65,16 +95,16 @@ function ToolCallCard({ call, onRevertFile }) {
           <CaretRight
             size={12}
             style={{ color: "var(--text-faint)" }}
-            className={`transition-transform duration-150 ${open ? "rotate-90" : ""}`}
+            className={`transition-transform duration-150 shrink-0 ${open ? "rotate-90" : ""}`}
           />
           {statusIcon}
-          <TerminalWindow
+          <ToolIcon
             size={14}
-            className="shrink-0"
-            style={{ color: "var(--text-muted)" }}
+            className={`shrink-0 ${browserCall ? "accent-text" : ""}`}
+            style={browserCall ? undefined : { color: "var(--text-muted)" }}
           />
           <span
-            className="font-mono font-medium"
+            className="font-mono font-medium shrink-0"
             style={{ color: "var(--text-main)" }}
           >
             {call.tool}
@@ -96,11 +126,23 @@ function ToolCallCard({ call, onRevertFile }) {
           </span>
         )}
 
+        {(browserCall || skydiveCall) && onOpenInspectorTab && (
+          <button
+            type="button"
+            onClick={() => onOpenInspectorTab(browserCall ? "browser" : "skydive")}
+            className="gizmo-btn flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] font-mono accent-soft shrink-0"
+            title={browserCall ? "Inspect live browser view" : "Inspect live Skydive view"}
+          >
+            <span>Inspect</span>
+            <ArrowUpRight size={10} />
+          </button>
+        )}
+
         {call.result?.result?.canRevert && call.params?.path && onRevertFile && (
           <button
             type="button"
             onClick={() => onRevertFile(call.params.path)}
-            className="gizmo-btn flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10.5px] font-mono text-amber-400 hover:bg-amber-500/20"
+            className="gizmo-btn flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10.5px] font-mono text-amber-400 hover:bg-amber-500/20 shrink-0"
             title="Revert this edit"
           >
             <ArrowCounterClockwise size={11} />
@@ -206,6 +248,7 @@ export default function ChatView({
   pendingToolApproval,
   onApproveTool,
   onRevertFile,
+  onOpenInspectorTab,
   busy,
   onQuickPrompt,
   reducedMotion,
@@ -227,19 +270,8 @@ export default function ChatView({
           transition={{ duration: 0.24, ease: [0.23, 1, 0.32, 1] }}
           className="flex w-full max-w-xl flex-col items-center text-center"
         >
-          {/* Crisp Gizmo Emblem */}
-          <div
-            className="mb-5 flex h-12 w-12 items-center justify-center rounded-2xl border"
-            style={{
-              backgroundColor: "var(--bg-elevated)",
-              borderColor: "var(--accent-border)",
-              boxShadow: "var(--inner-highlight)",
-            }}
-          >
-            <svg viewBox="0 0 32 32" className="h-6 w-6">
-              <path d="M7 25L16 6L25 25L16 20.5Z" fill="var(--accent)" />
-              <circle cx="16" cy="16.2" r="2.3" fill="var(--bg-primary)" />
-            </svg>
+          <div className="mb-5">
+            <GizmoLogo size={48} glow />
           </div>
 
           <h1
@@ -254,11 +286,10 @@ export default function ChatView({
             style={{ color: "var(--text-muted)" }}
           >
             {mode === "code"
-              ? "Inspect repositories, plan steps, edit files with inline diffs, and run tests."
-              : "Research sources, draft documents, build artifacts, and run tools."}
+              ? "Inspect repositories, edit files with inline diffs, run tests, and verify UI live in the browser."
+              : "Research live sources, draft documents, build artifacts, and automate desktop tasks."}
           </p>
 
-          {/* Clean Starter Prompt Pills */}
           <div className="mt-7 flex flex-wrap items-center justify-center gap-2">
             {starters.map((item, idx) => (
               <motion.button
@@ -301,19 +332,43 @@ export default function ChatView({
             initial={reducedMotion ? false : { opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
-            className={msg.role === "user" ? "flex justify-end" : ""}
+            className={msg.role === "user" ? "flex flex-col items-end gap-1.5" : ""}
           >
             {msg.role === "user" ? (
-              <div
-                className="max-w-[82%] rounded-2xl border px-4 py-2.5 text-[14px] leading-relaxed whitespace-pre-wrap"
-                style={{
-                  backgroundColor: "var(--bg-elevated)",
-                  borderColor: "var(--accent-border)",
-                  color: "var(--text-main)",
-                }}
-              >
-                {msg.content}
-              </div>
+              <>
+                {Array.isArray(msg.attachments) && msg.attachments.length > 0 && (
+                  <div className="flex max-w-[82%] flex-wrap justify-end gap-1.5">
+                    {msg.attachments.map((att, idx) => (
+                      <span
+                        key={att.id || idx}
+                        className="inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-mono"
+                        style={{
+                          borderColor: "var(--border-subtle)",
+                          backgroundColor: "var(--surface-subtle)",
+                          color: "var(--text-muted)",
+                        }}
+                      >
+                        {att.kind === "screenshot" ? (
+                          <Image size={12} className="accent-text shrink-0" />
+                        ) : (
+                          <FileText size={12} className="accent-text shrink-0" />
+                        )}
+                        <span className="max-w-[160px] truncate">{att.name || "Attachment"}</span>
+                      </span>
+                    ))}
+                  </div>
+                )}
+                <div
+                  className="max-w-[82%] rounded-2xl border px-4 py-2.5 text-[14px] leading-relaxed whitespace-pre-wrap"
+                  style={{
+                    backgroundColor: "var(--bg-elevated)",
+                    borderColor: "var(--accent-border)",
+                    color: "var(--text-main)",
+                  }}
+                >
+                  {msg.content}
+                </div>
+              </>
             ) : (
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
@@ -321,7 +376,7 @@ export default function ChatView({
                     className="flex items-center gap-2 text-[11px] font-mono"
                     style={{ color: "var(--text-muted)" }}
                   >
-                    <span className="h-2 w-2 rounded-full accent-bg" />
+                    <GizmoLogo size={18} />
                     <span
                       className="font-semibold"
                       style={{ color: "var(--text-secondary)" }}
@@ -339,7 +394,7 @@ export default function ChatView({
                         {msg.provider}:{msg.model || "auto"}
                       </span>
                     )}
-                    {msg.effort && <span>· {msg.effort}</span>}
+                    {msg.effort && <span>{msg.effort}</span>}
                   </div>
                   <CopyButton text={msg.content} />
                 </div>
@@ -350,6 +405,7 @@ export default function ChatView({
                       key={call.id}
                       call={call}
                       onRevertFile={onRevertFile}
+                      onOpenInspectorTab={onOpenInspectorTab}
                     />
                   ))}
 
@@ -385,13 +441,14 @@ export default function ChatView({
                 key={call.id}
                 call={call}
                 onRevertFile={onRevertFile}
+                onOpenInspectorTab={onOpenInspectorTab}
               />
             ))}
             {pendingToolApproval && (
               <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono text-[12px] font-semibold text-amber-300">
-                    Approval Required · {pendingToolApproval.tool}
+                    Approval Required: {pendingToolApproval.tool}
                   </span>
                   <div className="flex items-center gap-2">
                     <button

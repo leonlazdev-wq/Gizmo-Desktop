@@ -4,26 +4,39 @@ import Sidebar from "./components/Sidebar";
 import ModeHeader from "./components/ModeHeader";
 import ChatView from "./components/ChatView";
 import Composer from "./components/Composer";
-import CodeInspector from "./components/CodeInspector";
-import WorkInspector from "./components/WorkInspector";
-import AgentPanel from "./components/AgentPanel";
+import StudioInspector from "./components/StudioInspector";
 import SkydivePanel from "./components/SkydivePanel";
 import GizmoHubPanel from "./components/GizmoHubPanel";
-import SkillsModal from "./components/SkillsModal";
+import SkillsDrawer from "./components/SkillsDrawer";
 import SettingsModal from "./components/SettingsModal";
 import LoginModal from "./components/LoginModal";
 import CommandPalette from "./components/CommandPalette";
 import { VoiceWakeController } from "./lib/wakeword";
 
-const MODE_ORDER = { code: 0, work: 1, agent: 2, skydive: 3, hub: 4 };
+const MODE_ORDER = { code: 0, work: 1, hub: 2, skydive: 3 };
 
 function newSessionObj(mode = "code") {
   return {
     id: `s-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     title: "New thread",
-    mode,
+    mode: mode === "work" ? "work" : "code",
     messages: [],
     updatedAt: Date.now(),
+  };
+}
+
+function initialBrowserState() {
+  return {
+    active: false,
+    status: "idle",
+    tool: "",
+    url: "",
+    title: "",
+    task: "",
+    screenshot: "",
+    summary: "",
+    consoleErrors: [],
+    events: [],
   };
 }
 
@@ -42,14 +55,23 @@ export default function App() {
     serverOnline: false,
   });
   const [gitInfo, setGitInfo] = useState(null);
+
   // Right Studio Inspector defaults to CLOSED so the main workspace breathes cleanly
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [inspectorTab, setInspectorTab] = useState("goals");
   const [transitionDir, setTransitionDir] = useState(1);
 
-  // Live Goals, Artifacts & Recent Edits
+  // Live Goals, Artifacts, Recent Edits & Auto-Activating Browser State
   const [goalPlan, setGoalPlan] = useState(null);
   const [artifacts, setArtifacts] = useState([]);
   const [recentEdits, setRecentEdits] = useState([]);
+  const [browserState, setBrowserState] = useState(initialBrowserState);
+
+  // Composer "+" Feature Toggles & Attachments
+  const [skydiveEnabled, setSkydiveEnabled] = useState(false);
+  const [goalModeEnabled, setGoalModeEnabled] = useState(false);
+  const [browserAgentEnabled, setBrowserAgentEnabled] = useState(false);
+  const [attachments, setAttachments] = useState([]);
 
   // Composer / chat stream state
   const [input, setInput] = useState("");
@@ -59,7 +81,7 @@ export default function App() {
   const [pendingToolApproval, setPendingToolApproval] = useState(null);
   const activeReqRef = useRef(null);
 
-  // Modals
+  // Modals / Drawers
   const [skillsOpen, setSkillsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [loginOpen, setLoginOpen] = useState(false);
@@ -72,6 +94,7 @@ export default function App() {
   const [audioLevel, setAudioLevel] = useState(0);
   const [lastTranscript, setLastTranscript] = useState("");
   const [skydiveState, setSkydiveState] = useState({
+    active: false,
     running: false,
     phase: "",
     latestScreenshot: "",
@@ -81,16 +104,31 @@ export default function App() {
 
   const activeSession =
     sessions.find((s) => s.id === activeSessionId) || sessions[0] || null;
-  const mode = settings?.mode || "code";
+  const rawMode = settings?.mode || "code";
+  const mode = rawMode === "agent" ? "work" : rawMode;
+  const inspectorMode = mode === "work" ? "work" : "code";
   const reducedMotion = settings?.appearance?.motion === "reduced";
 
-  // Apply Theme & Accent to <html>
+  // Apply Theme, Accent & Active Mode to <html>
   useEffect(() => {
     const theme = settings?.appearance?.theme || "gizmo";
     const accent = settings?.appearance?.accent || "cyan";
     document.documentElement.setAttribute("data-theme", theme);
     document.documentElement.setAttribute("data-accent", accent);
-  }, [settings?.appearance?.theme, settings?.appearance?.accent]);
+    document.documentElement.setAttribute("data-mode", mode);
+  }, [settings?.appearance?.theme, settings?.appearance?.accent, mode]);
+
+  const openInspectorTab = useCallback(
+    (tab) => {
+      if (tab === "goals" && inspectorMode === "work") {
+        setInspectorTab("artifacts");
+      } else {
+        setInspectorTab(tab);
+      }
+      setInspectorOpen(true);
+    },
+    [inspectorMode],
+  );
 
   const refreshModels = useCallback(async () => {
     if (!window.gizmo) return;
@@ -156,7 +194,9 @@ export default function App() {
         window.gizmo.getSessions(),
         window.gizmo.listSkills(),
       ]);
-      setSettings(s);
+      const normalizedSettings =
+        s && s.mode === "agent" ? { ...s, mode: "work" } : s;
+      setSettings(normalizedSettings);
       setSkills(sk || []);
       setAuthState({
         authenticated: Boolean(s?.secrets?.gizmoToken?.configured),
@@ -168,7 +208,9 @@ export default function App() {
         setSessions(sess);
         setActiveSessionId(sess[0].id);
       } else {
-        const fresh = newSessionObj(s?.mode || "code");
+        const fresh = newSessionObj(
+          normalizedSettings?.mode === "work" ? "work" : "code",
+        );
         setSessions([fresh]);
         setActiveSessionId(fresh.id);
       }
@@ -230,32 +272,174 @@ export default function App() {
 
   const switchMode = useCallback(
     (nextMode) => {
+      const target = nextMode === "agent" ? "work" : nextMode;
       const prevIdx = MODE_ORDER[mode] ?? 0;
-      const nextIdx = MODE_ORDER[nextMode] ?? 0;
+      const nextIdx = MODE_ORDER[target] ?? 0;
       setTransitionDir(nextIdx >= prevIdx ? 1 : -1);
-      updateSettings({ mode: nextMode });
+      if (target === "code" && inspectorTab === "artifacts") setInspectorTab("goals");
+      if (target === "work" && ["goals", "files", "git", "terminal"].includes(inspectorTab)) {
+        setInspectorTab("artifacts");
+      }
+      updateSettings({ mode: target });
     },
-    [mode, updateSettings],
+    [mode, inspectorTab, updateSettings],
   );
 
-  // Chat streaming events (auto-opens Studio inspector on goal plans, diffs, or artifacts)
-  useEffect(() => {
-    if (!window.gizmo) return;
-    return window.gizmo.onChatEvent((evt) => {
-      if (!evt || evt.requestId !== activeReqRef.current) return;
+  // Attachment handlers for Composer "+"
+  const handleAddAttachments = useCallback((items) => {
+    if (!Array.isArray(items) || !items.length) return;
+    setAttachments((prev) => {
+      const next = [...prev];
+      for (const item of items) {
+        const withId = item.id
+          ? item
+          : {
+              ...item,
+              id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            };
+        next.push(withId);
+      }
+      return next.slice(-12);
+    });
+  }, []);
+
+  const handleRemoveAttachment = useCallback((id) => {
+    setAttachments((prev) => prev.filter((a) => a.id !== id));
+  }, []);
+
+  const handleClearAttachments = useCallback(() => {
+    setAttachments([]);
+  }, []);
+
+  // Unified handler for chat/agent streaming events (auto-opens StudioInspector tabs)
+  const handleStreamEvent = useCallback(
+    (evt) => {
+      if (!evt) return;
+      const isGlobalActivation =
+        evt.type === "browser_activated" ||
+        evt.type === "browser_update" ||
+        evt.type === "skydive_activated";
+      if (!isGlobalActivation && evt.requestId && evt.requestId !== activeReqRef.current) {
+        return;
+      }
+
       if (evt.type === "token") {
         setStreamingText((prev) => prev + (evt.token || ""));
+      } else if (evt.type === "browser_activated") {
+        setBrowserState((prev) => ({
+          ...prev,
+          active: true,
+          status: evt.status || "running",
+          tool: evt.tool || prev.tool,
+          url: evt.url || prev.url,
+          task: evt.task || prev.task,
+          events: [
+            {
+              label: `${evt.tool || "Browser"} started`,
+              detail: evt.url || evt.task || "",
+            },
+            ...prev.events.slice(0, 29),
+          ],
+        }));
+        setInspectorTab("browser");
+        setInspectorOpen(true);
+      } else if (evt.type === "browser_update") {
+        setBrowserState((prev) => {
+          const nextErrors = Array.isArray(evt.consoleErrors)
+            ? evt.consoleErrors
+            : evt.consoleError
+              ? [...prev.consoleErrors, evt.consoleError]
+              : prev.consoleErrors;
+          const label =
+            evt.message ||
+            (evt.status === "done" || evt.status === "completed"
+              ? "Browser check completed"
+              : evt.status === "error"
+                ? `Browser error: ${evt.error || "failed"}`
+                : "Browser updated");
+          return {
+            ...prev,
+            active: true,
+            status: evt.status || prev.status,
+            url: evt.url || prev.url,
+            title: evt.title || prev.title,
+            screenshot: evt.screenshot || evt.dataUrl || prev.screenshot,
+            summary: evt.summary || evt.error || prev.summary,
+            consoleErrors: nextErrors,
+            events: [
+              { label, detail: evt.url || evt.summary || "" },
+              ...prev.events.slice(0, 29),
+            ],
+          };
+        });
+        setInspectorTab("browser");
+        setInspectorOpen(true);
+      } else if (evt.type === "skydive_activated") {
+        setSkydiveState((prev) => ({
+          ...prev,
+          active: true,
+          running:
+            evt.status !== "done" &&
+            evt.status !== "completed" &&
+            evt.status !== "error",
+          phase: evt.goal || evt.action || prev.phase || "Active",
+          events: [
+            {
+              label: evt.goal || evt.tool || "Skydive activated",
+              detail: evt.executionMode || evt.action || evt.status || "running",
+            },
+            ...prev.events.slice(0, 29),
+          ],
+        }));
+        setInspectorTab("skydive");
+        setInspectorOpen(true);
       } else if (evt.type === "goal_plan" && evt.plan) {
         setGoalPlan(evt.plan);
+        setInspectorTab("goals");
         setInspectorOpen(true);
       } else if (evt.type === "artifact" && evt.artifact) {
         setArtifacts((prev) => [evt.artifact, ...prev.slice(0, 19)]);
+        setInspectorTab("artifacts");
+        setInspectorOpen(true);
+      } else if (evt.type === "file_diff" && evt.path) {
+        setRecentEdits((prev) => [
+          { path: evt.path, at: Date.now() },
+          ...prev.filter((e) => e.path !== evt.path).slice(0, 9),
+        ]);
+        setInspectorTab("git");
         setInspectorOpen(true);
       } else if (evt.type === "tool_approval_required") {
         setPendingToolApproval(evt.call);
       } else if (evt.type === "tool_start") {
         setPendingToolApproval(null);
         setStreamingTools((prev) => [...prev, evt.call]);
+        if (
+          ["browser_test_feature", "browser_research", "agent_browser_run"].includes(
+            evt.call?.tool,
+          )
+        ) {
+          setBrowserState((prev) => ({
+            ...prev,
+            active: true,
+            status: "running",
+            tool: evt.call.tool,
+            url: evt.call.params?.url || evt.call.params?.query_or_url || prev.url,
+            task: evt.call.params?.instructions || evt.call.params?.goal || evt.call.params?.task || "",
+            events: [
+              {
+                label: `${evt.call.tool}`,
+                detail:
+                  evt.call.params?.url ||
+                  evt.call.params?.query_or_url ||
+                  evt.call.params?.task ||
+                  "",
+              },
+              ...prev.events.slice(0, 29),
+            ],
+          }));
+          setInspectorTab("browser");
+          setInspectorOpen(true);
+        }
       } else if (evt.type === "tool_result") {
         setPendingToolApproval(null);
         setStreamingTools((prev) =>
@@ -263,7 +447,7 @@ export default function App() {
         );
         if (
           evt.call?.status === "done" &&
-          (["edit_file", "write_file"].includes(evt.call.tool) ||
+          (["edit_file", "write_file", "multi_edit"].includes(evt.call.tool) ||
             Boolean(evt.call?.result?.result?.diff)) &&
           evt.call.params?.path
         ) {
@@ -271,6 +455,7 @@ export default function App() {
             { path: evt.call.params.path, at: Date.now() },
             ...prev.filter((e) => e.path !== evt.call.params.path).slice(0, 9),
           ]);
+          setInspectorTab("git");
           setInspectorOpen(true);
         }
       } else if (evt.type === "done" || evt.type === "error") {
@@ -298,16 +483,32 @@ export default function App() {
         setStreamingText("");
         setStreamingTools([]);
       }
-    });
-  }, [activeSessionId, settings?.activeProvider, settings?.activeModel, settings?.effort]);
+    },
+    [activeSessionId, settings?.activeProvider, settings?.activeModel, settings?.effort],
+  );
+
+  // Subscribe to chat:event (and agent:event if exposed by preload)
+  useEffect(() => {
+    if (!window.gizmo) return;
+    const offChat = window.gizmo.onChatEvent?.(handleStreamEvent);
+    const offAgent = window.gizmo.onAgentEvent?.(handleStreamEvent);
+    return () => {
+      offChat?.();
+      offAgent?.();
+    };
+  }, [handleStreamEvent]);
 
   // Skydive events & deep links
   useEffect(() => {
     if (!window.gizmo) return;
     const offSky = window.gizmo.onSkydiveEvent((evt) => {
       if (!evt) return;
+      if (evt.type === "started" || evt.type === "approval_required") {
+        setInspectorTab("skydive");
+        setInspectorOpen(true);
+      }
       setSkydiveState((prev) => {
-        const next = { ...prev };
+        const next = { ...prev, active: true };
         if (evt.type === "started") {
           next.running = true;
           next.pendingApproval = null;
@@ -326,7 +527,7 @@ export default function App() {
           next.pendingApproval = null;
           next.events = [
             {
-              label: `Step ${evt.stepIndex} · ${evt.step.action}: ${evt.step.caption || evt.step.text || ""}`,
+              label: `Step ${evt.stepIndex} - ${evt.step.action}: ${evt.step.caption || evt.step.text || ""}`,
               detail: evt.outcome,
             },
             ...prev.events.slice(0, 29),
@@ -354,7 +555,9 @@ export default function App() {
     });
 
     const offWake = window.gizmo.onSkydiveWake(() => {
-      switchMode("skydive");
+      setSkydiveEnabled(true);
+      setInspectorTab("skydive");
+      setInspectorOpen(true);
       toggleWake(true);
     });
 
@@ -369,10 +572,13 @@ export default function App() {
       offWake?.();
       offLink?.();
     };
-  }, [switchMode, refreshAuth, refreshModels]);
+  }, [refreshAuth, refreshModels]);
 
   const startSkydive = useCallback(
     (goal, executionMode, typingSpeed) => {
+      setSkydiveState((prev) => ({ ...prev, active: true }));
+      setInspectorTab("skydive");
+      setInspectorOpen(true);
       window.gizmo?.skydiveStart({
         goal,
         executionMode: executionMode || settings?.skydive?.executionMode || "act",
@@ -400,22 +606,25 @@ export default function App() {
         },
         onCommand: (cmd) => {
           setLastTranscript(cmd);
-          switchMode("skydive");
+          setSkydiveEnabled(true);
           startSkydive(cmd);
         },
       });
       voiceRef.current = ctrl;
       ctrl.start({ requireWakeWord: !forceDirect });
     },
-    [settings?.skydive?.wakeWord, startSkydive, switchMode],
+    [settings?.skydive?.wakeWord, startSkydive],
   );
 
   const handleNewSession = useCallback(() => {
-    const fresh = newSessionObj(mode);
+    const fresh = newSessionObj(mode === "work" ? "work" : "code");
     const next = [fresh, ...sessions];
     persistSessions(next);
     setActiveSessionId(fresh.id);
-  }, [mode, sessions, persistSessions]);
+    if (mode === "hub" || mode === "skydive") {
+      switchMode("code");
+    }
+  }, [mode, sessions, persistSessions, switchMode]);
 
   useEffect(() => {
     const onKey = (e) => {
@@ -428,9 +637,12 @@ export default function App() {
       } else if ((e.ctrlKey || e.metaKey) && e.key === ",") {
         e.preventDefault();
         setSettingsOpen(true);
-      } else if ((e.ctrlKey || e.metaKey) && ["1", "2", "3", "4", "5"].includes(e.key)) {
-        const map = { 1: "code", 2: "work", 3: "agent", 4: "skydive", 5: "hub" };
-        switchMode(map[e.key]);
+      } else if ((e.ctrlKey || e.metaKey) && e.key === "1") {
+        switchMode("code");
+      } else if ((e.ctrlKey || e.metaKey) && e.key === "2") {
+        switchMode("work");
+      } else if ((e.ctrlKey || e.metaKey) && e.key === "3") {
+        switchMode("hub");
       } else if (e.key === "Escape" && skydiveState.running) {
         window.gizmo?.skydiveStop();
       }
@@ -442,7 +654,7 @@ export default function App() {
   const handleDeleteSession = (id) => {
     const remaining = sessions.filter((s) => s.id !== id);
     if (!remaining.length) {
-      const fresh = newSessionObj(mode);
+      const fresh = newSessionObj(mode === "work" ? "work" : "code");
       persistSessions([fresh]);
       setActiveSessionId(fresh.id);
     } else {
@@ -465,12 +677,17 @@ export default function App() {
 
   const sendMessage = async (overrideText) => {
     let text = String(overrideText ?? input).trim();
-    if (!text || busy || !activeSession) return;
+    const sentAttachments = attachments;
+    if ((!text && sentAttachments.length === 0) || busy || !activeSession) return;
+
+    if (!text && sentAttachments.length > 0) {
+      text = "Please inspect the attached files/screenshots.";
+    }
 
     if (text.toLowerCase().startsWith("/skydive ")) {
       const goal = text.slice(9).trim();
       setInput("");
-      switchMode("skydive");
+      setSkydiveEnabled(true);
       if (goal) startSkydive(goal);
       return;
     }
@@ -485,25 +702,41 @@ export default function App() {
       return;
     }
     if (text.toLowerCase().startsWith("/goal ")) {
-      text = `GOAL MODE: First call set_goal_plan with a clear step-by-step checklist, then work thoroughly until every step is verified done.\n\nGoal: ${text.slice(6).trim()}`;
+      setGoalModeEnabled(true);
+      text = `GOAL MODE: First emit a clear step-by-step checklist via goal_plan / set_goal_plan, then work thoroughly until every step is verified done.\n\nGoal: ${text.slice(6).trim()}`;
     } else if (text.toLowerCase().startsWith("/plan ")) {
-      text = `PLAN MODE: Inspect the relevant files first and produce a crisp implementation plan via set_goal_plan before making edits.\n\nTask: ${text.slice(6).trim()}`;
+      text = `PLAN MODE: Inspect the relevant files first and produce a crisp implementation plan before making edits.\n\nTask: ${text.slice(6).trim()}`;
     } else if (text.toLowerCase() === "/review") {
       text =
         "Inspect git_status and git_diff, then provide a thorough code review highlighting bugs, edge cases, and regressions.";
     } else if (text.toLowerCase() === "/test") {
       text =
         "Detect the project's test runner, run the test suite via run_command, and diagnose or fix any failures.";
+    } else if (text.toLowerCase() === "/fix") {
+      text =
+        "Find and diagnose the failing issue, apply minimal surgical edits, and verify with tests or a browser check.";
     } else if (text.toLowerCase().startsWith("/research ")) {
-      text = `DEEP RESEARCH: Use web_search and fetch_url to gather at least 3 distinct authoritative sources, then save a structured report with citations via create_artifact.\n\nTopic: ${text.slice(10).trim()}`;
+      setBrowserAgentEnabled(true);
+      text = `DEEP RESEARCH: Use browser_research / web_search to gather authoritative sources, then save a structured report with citations via create_artifact.\n\nTopic: ${text.slice(10).trim()}`;
     }
 
     setInput("");
+    setAttachments([]);
     setBusy(true);
     setStreamingText("");
     setStreamingTools([]);
 
-    const userMsg = { id: `u-${Date.now()}`, role: "user", content: text };
+    const userMsg = {
+      id: `u-${Date.now()}`,
+      role: "user",
+      content: text,
+      attachments: sentAttachments.map((a) => ({
+        id: a.id,
+        kind: a.kind,
+        name: a.name,
+        path: a.path,
+      })),
+    };
     const updatedSessions = sessions.map((s) => {
       if (s.id !== activeSession.id) return s;
       const title = s.messages.length === 0 ? text.slice(0, 46) : s.title;
@@ -513,16 +746,27 @@ export default function App() {
 
     const requestId = `req-${Date.now()}`;
     activeReqRef.current = requestId;
-    await window.gizmo.sendChat({
+
+    const payload = {
       requestId,
-      mode: mode === "code" ? "code" : "work",
+      mode: mode === "work" ? "work" : "code",
       effort: settings?.effort || "medium",
       provider: settings?.activeProvider || "gizmo",
       model: settings?.activeModel || "auto",
       workspacePath: settings?.workspacePath || "",
       history: activeSession.messages.slice(-16),
       message: text,
-    });
+      skydiveEnabled,
+      goalModeEnabled,
+      browserAgentEnabled,
+      attachments: sentAttachments,
+    };
+
+    if (typeof window.gizmo.runAgent === "function") {
+      await window.gizmo.runAgent(payload);
+    } else {
+      await window.gizmo.sendChat(payload);
+    }
   };
 
   const handlePickWorkspace = async () => {
@@ -551,7 +795,6 @@ export default function App() {
   );
   const serverOnline = Boolean(modelStatus?.gizmo?.online || authState?.serverOnline);
 
-  // Silky directional GPU-accelerated mode transitions
   const stageMotion = reducedMotion
     ? { initial: false, animate: { opacity: 1 }, exit: { opacity: 1 }, transition: { duration: 0 } }
     : {
@@ -580,43 +823,41 @@ export default function App() {
         onNewSession={handleNewSession}
         onSelectSession={(id) => {
           setActiveSessionId(id);
-          if (!["code", "work"].includes(mode)) switchMode("code");
+          if (mode === "hub" || mode === "skydive") {
+            const target = sessions.find((s) => s.id === id);
+            switchMode(target?.mode === "work" ? "work" : "code");
+          }
         }}
         onDeleteSession={handleDeleteSession}
         onOpenSettings={() => setSettingsOpen(true)}
         serverOnline={serverOnline}
         localOnline={localOnline}
         wakeListening={wakeListening}
-        reducedMotion={reducedMotion}
       />
 
       {/* Main Workspace Column */}
       <div className="flex flex-1 min-w-0 flex-col overflow-hidden">
         <ModeHeader
           mode={mode}
+          onModeChange={switchMode}
           workspacePath={settings.workspacePath}
           gitInfo={gitInfo}
           onPickWorkspace={handlePickWorkspace}
           inspectorOpen={inspectorOpen}
           onToggleInspector={() => setInspectorOpen((v) => !v)}
+          onOpenInspectorTab={openInspectorTab}
           onOpenPalette={() => setPaletteOpen(true)}
           onOpenLogin={() => setLoginOpen(true)}
           authState={{ ...authState, serverOnline }}
           goalPlan={goalPlan}
+          browserState={browserState}
+          skydiveState={skydiveState}
           reducedMotion={reducedMotion}
         />
 
         <main className="relative flex flex-1 min-w-0 overflow-hidden">
           <AnimatePresence mode="wait" initial={false}>
-            {mode === "agent" ? (
-              <motion.div
-                key="stage-agent"
-                {...stageMotion}
-                className="flex flex-1 min-w-0 overflow-hidden"
-              >
-                <AgentPanel settings={settings} onSaveSettings={updateSettings} />
-              </motion.div>
-            ) : mode === "skydive" ? (
+            {mode === "skydive" ? (
               <motion.div
                 key="stage-skydive"
                 {...stageMotion}
@@ -662,6 +903,7 @@ export default function App() {
                       window.gizmo?.approveChatTool(approved);
                     }}
                     onRevertFile={handleRevertFile}
+                    onOpenInspectorTab={openInspectorTab}
                     busy={busy}
                     onQuickPrompt={(p) => sendMessage(p)}
                     reducedMotion={reducedMotion}
@@ -695,15 +937,40 @@ export default function App() {
                     wakeListening={wakeListening}
                     audioLevel={audioLevel}
                     onToggleWake={() => toggleWake(false)}
+                    skydiveEnabled={skydiveEnabled}
+                    onToggleSkydive={(next) =>
+                      setSkydiveEnabled((prev) =>
+                        typeof next === "boolean" ? next : !prev,
+                      )
+                    }
+                    skydiveActive={Boolean(skydiveState?.running)}
+                    onOpenSkydiveControls={() => switchMode("skydive")}
+                    goalModeEnabled={goalModeEnabled}
+                    onToggleGoalMode={(next) =>
+                      setGoalModeEnabled((prev) =>
+                        typeof next === "boolean" ? next : !prev,
+                      )
+                    }
+                    browserAgentEnabled={browserAgentEnabled}
+                    onToggleBrowserAgent={(next) =>
+                      setBrowserAgentEnabled((prev) =>
+                        typeof next === "boolean" ? next : !prev,
+                      )
+                    }
+                    browserActive={browserState?.status === "running"}
+                    attachments={attachments}
+                    onAddAttachments={handleAddAttachments}
+                    onRemoveAttachment={handleRemoveAttachment}
+                    onClearAttachments={handleClearAttachments}
                     reducedMotion={reducedMotion}
                   />
                 </div>
 
-                {/* Right Studio Inspector — closed by default, opens on click or AI goal/diff/artifact */}
+                {/* Right Studio Inspector — closed by default, auto-opens on browser/skydive/goal/diff/artifact */}
                 <AnimatePresence initial={false}>
                   {inspectorOpen && (
                     <motion.div
-                      key={`inspector-${mode}`}
+                      key="studio-inspector"
                       initial={
                         reducedMotion
                           ? false
@@ -718,22 +985,31 @@ export default function App() {
                       transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
                       className="hidden lg:flex shrink-0 overflow-hidden"
                     >
-                      {mode === "code" ? (
-                        <CodeInspector
-                          workspacePath={settings.workspacePath}
-                          onPickWorkspace={handlePickWorkspace}
-                          goalPlan={goalPlan}
-                          onUpdateGoalPlan={setGoalPlan}
-                          recentEdits={recentEdits}
-                        />
-                      ) : (
-                        <WorkInspector
-                          messages={activeSession?.messages || []}
-                          skills={skills}
-                          artifacts={artifacts}
-                          onOpenSkills={() => setSkillsOpen(true)}
-                        />
-                      )}
+                      <StudioInspector
+                        mode={inspectorMode}
+                        activeTab={inspectorTab}
+                        onTabChange={setInspectorTab}
+                        onClose={() => setInspectorOpen(false)}
+                        workspacePath={settings.workspacePath}
+                        onPickWorkspace={handlePickWorkspace}
+                        goalPlan={goalPlan}
+                        onUpdateGoalPlan={setGoalPlan}
+                        recentEdits={recentEdits}
+                        messages={activeSession?.messages || []}
+                        skills={skills}
+                        artifacts={artifacts}
+                        onOpenSkills={() => setSkillsOpen(true)}
+                        browserState={browserState}
+                        skydiveState={skydiveState}
+                        wakeListening={wakeListening}
+                        onToggleWake={() => toggleWake(false)}
+                        onStartSkydive={startSkydive}
+                        onStopSkydive={() => window.gizmo?.skydiveStop()}
+                        onApproveSkydive={(approved) =>
+                          window.gizmo?.skydiveApprove(approved)
+                        }
+                        onOpenExternal={(url) => window.gizmo?.openExternal?.(url)}
+                      />
                     </motion.div>
                   )}
                 </AnimatePresence>
@@ -743,7 +1019,7 @@ export default function App() {
         </main>
       </div>
 
-      {/* Command Palette (Ctrl+K, zero-lag) */}
+      {/* Command Palette (Ctrl+K) */}
       <CommandPalette
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
@@ -754,9 +1030,44 @@ export default function App() {
           toggleWake: () => toggleWake(false),
           openSkills: () => setSkillsOpen(true),
           openSettings: () => setSettingsOpen(true),
+          openLogin: () => setLoginOpen(true),
+          openHub: () => switchMode("hub"),
+          toggleSkydive: () => setSkydiveEnabled((v) => !v),
+          toggleGoalMode: () => setGoalModeEnabled((v) => !v),
+          toggleBrowserAgent: () => setBrowserAgentEnabled((v) => !v),
           setSpeed: (speedMode) => updateSettings({ agent: { speedMode } }),
           setEffort: (effort) => updateSettings({ effort }),
         }}
+        state={{
+          mode,
+          authenticated: authState.authenticated,
+          username: authState.username,
+          skydiveEnabled,
+          goalModeEnabled,
+          browserAgentEnabled,
+          activeSkillsCount,
+        }}
+        reducedMotion={reducedMotion}
+      />
+
+      {/* Skills Drawer */}
+      <SkillsDrawer
+        open={skillsOpen}
+        skills={skills}
+        onClose={() => setSkillsOpen(false)}
+        onToggle={async (id, enabled) => {
+          const next = await window.gizmo.toggleSkill(id, enabled);
+          setSkills(next);
+        }}
+        onSave={async (skill) => {
+          const res = await window.gizmo.saveSkill(skill);
+          if (res?.skills) setSkills(res.skills);
+        }}
+        onDelete={async (slug) => {
+          const next = await window.gizmo.deleteSkill(slug);
+          setSkills(next);
+        }}
+        reducedMotion={reducedMotion}
       />
 
       {/* Modals */}
@@ -773,24 +1084,6 @@ export default function App() {
               return res;
             }}
             onClose={() => setLoginOpen(false)}
-          />
-        )}
-        {skillsOpen && (
-          <SkillsModal
-            skills={skills}
-            onClose={() => setSkillsOpen(false)}
-            onToggle={async (id, enabled) => {
-              const next = await window.gizmo.toggleSkill(id, enabled);
-              setSkills(next);
-            }}
-            onSave={async (skill) => {
-              const res = await window.gizmo.saveSkill(skill);
-              if (res?.skills) setSkills(res.skills);
-            }}
-            onDelete={async (slug) => {
-              const next = await window.gizmo.deleteSkill(slug);
-              setSkills(next);
-            }}
           />
         )}
         {settingsOpen && (

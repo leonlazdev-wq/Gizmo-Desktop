@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Creates a Linux Desktop shortcut, Application Menu launcher, and gizmo:// handler.
+# Creates a Linux Desktop shortcut, Application Menu launcher, hicolor icons, and gizmo:// handler.
 set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -8,8 +8,27 @@ ICON="$APP_DIR/assets/icon.png"
 chmod +x "$LAUNCHER"
 
 APPS_DIR="$HOME/.local/share/applications"
+ICONS_BASE="$HOME/.local/share/icons/hicolor"
 DESKTOP_DIR="${XDG_DESKTOP_DIR:-$HOME/Desktop}"
 mkdir -p "$APPS_DIR"
+
+# Install themed icon copies for crisp dock/menu caching
+if [[ -f "$APP_DIR/assets/icon.png" ]]; then
+  mkdir -p "$ICONS_BASE/512x512/apps"
+  cp -f "$APP_DIR/assets/icon.png" "$ICONS_BASE/512x512/apps/gizmo-desktop.png"
+fi
+if [[ -f "$APP_DIR/assets/icon-256.png" ]]; then
+  mkdir -p "$ICONS_BASE/256x256/apps"
+  cp -f "$APP_DIR/assets/icon-256.png" "$ICONS_BASE/256x256/apps/gizmo-desktop.png"
+fi
+if [[ -f "$APP_DIR/assets/icon-64.png" ]]; then
+  mkdir -p "$ICONS_BASE/64x64/apps"
+  cp -f "$APP_DIR/assets/icon-64.png" "$ICONS_BASE/64x64/apps/gizmo-desktop.png"
+fi
+if [[ -f "$APP_DIR/assets/icon.svg" ]]; then
+  mkdir -p "$ICONS_BASE/scalable/apps"
+  cp -f "$APP_DIR/assets/icon.svg" "$ICONS_BASE/scalable/apps/gizmo-desktop.svg"
+fi
 
 DESKTOP_CONTENT="[Desktop Entry]
 Version=1.0
@@ -40,6 +59,10 @@ if [[ -d "$DESKTOP_DIR" ]]; then
   echo "Created Desktop shortcut: $DESK_FILE"
 fi
 
+if command -v gtk-update-icon-cache >/dev/null 2>&1 && [[ -d "$ICONS_BASE" ]]; then
+  gtk-update-icon-cache -f -t "$ICONS_BASE" 2>/dev/null || true
+fi
+
 if command -v update-desktop-database >/dev/null 2>&1; then
   update-desktop-database "$APPS_DIR" 2>/dev/null || true
 fi
@@ -50,3 +73,4 @@ if command -v xdg-mime >/dev/null 2>&1; then
 fi
 
 echo "Installed App Menu launcher: $APP_FILE"
+echo "Using icon: $ICON"

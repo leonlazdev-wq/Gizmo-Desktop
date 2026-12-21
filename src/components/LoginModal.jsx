@@ -17,6 +17,7 @@ import {
   Cpu,
   Key,
 } from "@phosphor-icons/react";
+import GizmoLogo from "./GizmoLogo";
 
 export default function LoginModal({
   settings,
@@ -111,7 +112,7 @@ export default function LoginModal({
     try {
       const res = await onRefreshAuth();
       if (res?.authenticated) {
-        setNotice(`Session verified (${res.username} · ${res.role || "user"}).`);
+        setNotice(`Session verified (${res.username} - ${res.role || "user"}).`);
       } else {
         setError(
           res?.serverOnline === false
@@ -145,19 +146,8 @@ export default function LoginModal({
           className="flex items-center justify-between border-b px-5 py-4"
           style={{ borderColor: "var(--border-subtle)" }}
         >
-          <div className="flex items-center gap-2.5">
-            <div
-              className="flex h-8 w-8 items-center justify-center rounded-xl border"
-              style={{
-                backgroundColor: "var(--bg-primary)",
-                borderColor: "var(--accent-border)",
-              }}
-            >
-              <svg viewBox="0 0 32 32" className="h-4 w-4">
-                <path d="M7 25L16 6L25 25L16 20.5Z" fill="var(--accent)" />
-                <circle cx="16" cy="16.2" r="2.2" fill="var(--bg-primary)" />
-              </svg>
-            </div>
+          <div className="flex items-center gap-3">
+            <GizmoLogo size={34} />
             <div>
               <h2
                 className="text-[14px] font-semibold tracking-tight"
@@ -188,7 +178,6 @@ export default function LoginModal({
         <div className="p-5 space-y-4">
           {isSignedIn ? (
             <>
-              {/* Active Account Card */}
               <div
                 className="rounded-xl border p-4 space-y-3"
                 style={{
@@ -254,7 +243,6 @@ export default function LoginModal({
                   </span>
                 </div>
 
-                {/* Role Capabilities */}
                 <div
                   className="border-t pt-3 space-y-1.5 text-[12px]"
                   style={{ borderColor: "var(--border-subtle)" }}

@@ -17,6 +17,8 @@
     "start": "node scripts/start-detached.js --build",
     "start:fg": "node scripts/ensure-electron.js && npm run build:renderer && electron .",
     "install:shortcut": "bash scripts/install-shortcut.sh",
+    "update": "bash scripts/update.sh",
+    "icons": "node scripts/generate-icons.mjs",
     "test": "node --test test/*.test.mjs",
     "dist:linux": "npm run build:renderer && electron-builder --linux AppImage tar.gz --x64 --publish never",
     "dist:win": "npm run build:renderer && electron-builder --win nsis zip --x64 --publish never",
@@ -66,8 +68,12 @@
     },
     "win": {
       "target": ["nsis", "zip"],
-      "icon": "assets/icon.png",
+      "icon": "assets/icon.ico",
       "artifactName": "Gizmo-Desktop-${version}-win-${arch}.${ext}"
+    },
+    "mac": {
+      "icon": "assets/icon.png",
+      "artifactName": "Gizmo-Desktop-${version}-mac-${arch}.${ext}"
     },
     "nsis": {
       "oneClick": false,

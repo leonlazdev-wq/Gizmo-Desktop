@@ -121,6 +121,17 @@
   --accent-hover: #e11d48;
 }
 
+/* Subtle mode-accent temperature shift for silky Code <-> Work transitions */
+[data-mode="work"][data-accent="cyan"] {
+  --mode-tint: rgba(14, 165, 233, 0.065);
+}
+[data-mode="code"] {
+  --mode-tint: color-mix(in srgb, var(--accent) 6.5%, transparent);
+}
+[data-mode="work"] {
+  --mode-tint: color-mix(in srgb, var(--accent) 5%, rgba(56, 189, 248, 0.05));
+}
+
 html,
 body,
 #root {
@@ -149,8 +160,9 @@ pre,
 .gizmo-canvas-bg {
   background-color: var(--bg-primary);
   background-image:
-    radial-gradient(620px circle at 22% -12%, color-mix(in srgb, var(--accent) 6.5%, transparent), transparent 64%),
+    radial-gradient(640px circle at 22% -12%, var(--mode-tint, color-mix(in srgb, var(--accent) 6.5%, transparent)), transparent 64%),
     radial-gradient(500px circle at 86% 112%, color-mix(in srgb, var(--accent) 4%, transparent), transparent 64%);
+  transition: background-color 220ms var(--ease-out-expo);
 }
 
 .gizmo-surface {

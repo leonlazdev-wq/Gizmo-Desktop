@@ -1,14 +1,20 @@
 /**
  * Local multi-step agent loop for Code Mode and Work Mode.
- * Supports Antigravity/Codex-grade Code tools (files, diffs, revert, shell,
- * goal planning) AND the full Gizmo Web utility tool suite (web_search,
- * fetch_url, wikipedia, weather, calculator, unit_convert, memory, artifacts).
+ * Wires all upgraded Antigravity/Codex-grade workspace tools, Gizmo web/utility
+ * tools, auto-activating Agent Browser tools, optional Skydive desktop tools,
+ * active skills, repo snapshots, and the elite system prompt engine.
  */
 
-const { chatCompletion, EFFORT_PROFILES } = require("./provider-client");
-const { CODE_TOOL_DEFINITIONS, executeWorkspaceTool } = require("./workspace-tools");
+const { chatCompletion } = require("./provider-client");
+const {
+  WORKSPACE_TOOL_SPECS,
+  getWorkspaceSnapshot,
+  executeWorkspaceTool,
+} = require("./workspace-tools");
 const {
   GIZMO_WEB_TOOL_DEFINITIONS,
+  BROWSER_TOOL_DEFINITIONS,
+  SKYDIVE_TOOL_DEFINITIONS,
   addMemory,
   searchMemory,
   safeCalculate,
@@ -18,65 +24,74 @@ const {
   webSearch,
   wikipediaLookup,
   weatherLookup,
+  browserTestFeature,
+  browserResearch,
+  agentBrowserRun,
 } = require("./gizmo-tools");
-const { buildActiveSkillsPrompt } = require("./skills-store");
+const { getActiveSkills, buildActiveSkillsPrompt } = require("./skills-store");
+const { buildSystemPrompt: buildEliteSystemPrompt } = require("./system-prompt");
 
-function buildSystemPrompt({ mode, effort, workspacePath, skillsPrompt }) {
-  const effortProfile = EFFORT_PROFILES[effort] || EFFORT_PROFILES.medium;
-
-  const toolSyntax = [
-    "When you need a tool, output a single tool call block:",
-    '<tool_call>{"tool":"tool_name","params":{...}}</tool_call>',
-    "Wait for the tool result before continuing. When the task is complete, respond cleanly without a tool_call block.",
-  ].join("\n");
+function getToolSpecsForMode(mode = "code", { skydiveEnabled = false } = {}) {
+  const seen = new Set();
+  const merged = [];
+  const push = (spec) => {
+    if (!spec || !spec.name || seen.has(spec.name)) return;
+    seen.add(spec.name);
+    merged.push(spec);
+  };
 
   if (mode === "code") {
-    const allTools = [
-      ...CODE_TOOL_DEFINITIONS,
-      {
-        name: "revert_file",
-        description: "Revert the most recent edit_file/write_file change on a workspace file.",
-        params: { path: "relative file path" },
-      },
-      ...GIZMO_WEB_TOOL_DEFINITIONS,
-    ];
-    const toolLines = allTools
-      .map((t) => `- ${t.name}(${Object.keys(t.params).join(", ")}) — ${t.description}`)
-      .join("\n");
-
-    return [
-      "You are Gizmo Desktop in CODE MODE — an Antigravity / Codex-grade software engineering studio.",
-      `Workspace root: ${workspacePath || "(no folder opened yet — ask the user to open a project folder if file access is needed)"}`,
-      `Effort level: ${effortProfile.label.toUpperCase()} — ${effortProfile.guidance}`,
-      "",
-      "For multi-step coding goals, call `set_goal_plan` early to show a crisp live checklist of steps, and update it as you finish each step.",
-      "Always inspect files before editing, keep edits clean and verified with tests, and summarize exact file paths.",
-      "",
-      "## Tools",
-      toolSyntax,
-      "",
-      toolLines,
-      skillsPrompt || "",
-    ].join("\n");
+    for (const s of WORKSPACE_TOOL_SPECS) push(s);
   }
+  for (const s of GIZMO_WEB_TOOL_DEFINITIONS) push(s);
+  for (const s of BROWSER_TOOL_DEFINITIONS) push(s);
+  if (skydiveEnabled) {
+    for (const s of SKYDIVE_TOOL_DEFINITIONS) push(s);
+  }
+  return merged;
+}
 
-  // Work Mode — full Gizmo Web tool suite + artifacts + memory
-  const workToolLines = GIZMO_WEB_TOOL_DEFINITIONS.map(
-    (t) => `- ${t.name}(${Object.keys(t.params).join(", ")}) — ${t.description}`,
-  ).join("\n");
+function buildSystemPrompt({
+  mode = "code",
+  effort = "medium",
+  workspacePath = "",
+  repoPath = "",
+  repoSnapshot = null,
+  activeSkills = null,
+  skillsPrompt = "",
+  toolSpecs = null,
+  skydiveEnabled = false,
+  browserAgentEnabled = false,
+  goalModeEnabled = false,
+  approvalMode = "auto_edit",
+  osPlatform = process.platform,
+  username = "",
+  role = "",
+} = {}) {
+  const normalizedMode = mode === "work" ? "work" : "code";
+  const resolvedSpecs = Array.isArray(toolSpecs) && toolSpecs.length
+    ? toolSpecs
+    : getToolSpecsForMode(normalizedMode, { skydiveEnabled });
+  const resolvedSkills =
+    activeSkills !== null && activeSkills !== undefined
+      ? activeSkills
+      : skillsPrompt || buildActiveSkillsPrompt(undefined, [], { mode: normalizedMode });
 
-  return [
-    "You are Gizmo Desktop in WORK MODE — a calm, high-agency research, writing, study, and productivity studio with all of Gizmo's tools.",
-    `Effort level: ${effortProfile.label.toUpperCase()} — ${effortProfile.guidance}`,
-    "Use `create_artifact` for substantial documents, plans, reports, or Mermaid diagrams so they appear in the live Work Canvas.",
-    "Use `set_goal_plan` when tackling multi-step goals.",
-    "",
-    "## Tools",
-    toolSyntax,
-    "",
-    workToolLines,
-    skillsPrompt || "",
-  ].join("\n");
+  return buildEliteSystemPrompt({
+    mode: normalizedMode,
+    repoPath: repoPath || workspacePath || "",
+    repoSnapshot,
+    activeSkills: resolvedSkills,
+    toolSpecs: resolvedSpecs,
+    skydiveEnabled: Boolean(skydiveEnabled),
+    browserAgentEnabled: Boolean(browserAgentEnabled),
+    goalModeEnabled: Boolean(goalModeEnabled),
+    approvalMode,
+    effort,
+    osPlatform,
+    username,
+    role,
+  });
 }
 
 function extractToolCall(text) {
@@ -99,7 +114,49 @@ function extractToolCall(text) {
   return null;
 }
 
-async function dispatchDesktopTool(name, params, { workspacePath, settings, onEvent }) {
+function formatUserMessageWithAttachments(userMessage, attachments = []) {
+  const baseText = String(userMessage || "");
+  if (!Array.isArray(attachments) || attachments.length === 0) {
+    return { role: "user", content: baseText };
+  }
+
+  const blocks = [];
+  let imageDataUrl = null;
+  let remainingChars = 24000;
+
+  for (const att of attachments) {
+    if (!att || typeof att !== "object") continue;
+    const name = String(att.name || att.path || "attachment");
+    if (att.dataUrl && String(att.dataUrl).startsWith("data:image/")) {
+      if (!imageDataUrl) {
+        imageDataUrl = att.dataUrl;
+      }
+      blocks.push(`[Attached ${att.kind === "screenshot" ? "screenshot" : "image"}: ${name}]`);
+      continue;
+    }
+    if (typeof att.content === "string" && att.content.length > 0 && remainingChars > 0) {
+      const chunk = att.content.slice(0, remainingChars);
+      remainingChars -= chunk.length;
+      const truncatedNote = att.content.length > chunk.length ? "\n... (attachment truncated)" : "";
+      const pathAttr = att.path ? ` path="${String(att.path).replace(/"/g, "&quot;")}"` : "";
+      blocks.push(`<attachment name="${name.replace(/"/g, "&quot;")}"${pathAttr}>\n${chunk}${truncatedNote}\n</attachment>`);
+    } else {
+      const meta = [att.path, att.size ? `${att.size} bytes` : ""].filter(Boolean).join(", ");
+      blocks.push(`[Attached file: ${name}${meta ? ` (${meta})` : ""}]`);
+    }
+  }
+
+  const content = blocks.length ? `${baseText}\n\n${blocks.join("\n\n")}`.trim() : baseText;
+  const msg = { role: "user", content };
+  if (imageDataUrl) msg.imageDataUrl = imageDataUrl;
+  return msg;
+}
+
+async function dispatchDesktopTool(
+  name,
+  params,
+  { workspacePath, settings = {}, onEvent, skydiveHandlers, BrowserWindowCtor } = {},
+) {
   const args = params && typeof params === "object" ? params : {};
   switch (name) {
     case "web_search":
@@ -120,6 +177,62 @@ async function dispatchDesktopTool(name, params, { workspacePath, settings, onEv
       return { ok: true, result: await addMemory(args.fact || args.text, settings) };
     case "memory_search":
       return { ok: true, result: await searchMemory(args.query || "", settings) };
+    case "browser_test_feature":
+      return {
+        ok: true,
+        result: await browserTestFeature(args, { settings, onEvent, BrowserWindowCtor }),
+      };
+    case "browser_research":
+      return {
+        ok: true,
+        result: await browserResearch(args, { settings, onEvent, BrowserWindowCtor }),
+      };
+    case "agent_browser_run":
+      return {
+        ok: true,
+        result: await agentBrowserRun(args, { settings, onEvent, BrowserWindowCtor }),
+      };
+    case "skydive_run": {
+      const goal = String(args.goal || "").trim();
+      onEvent?.({
+        type: "skydive_activated",
+        tool: "skydive_run",
+        goal,
+        executionMode: args.execution_mode || settings?.skydive?.executionMode || "act",
+        status: "running",
+      });
+      if (!goal) return { ok: false, error: "skydive_run requires a goal" };
+      if (typeof skydiveHandlers?.run === "function") {
+        const res = await skydiveHandlers.run({
+          goal,
+          executionMode: args.execution_mode,
+          typingSpeed: args.typing_speed,
+        });
+        return { ok: true, result: res || { started: true, goal } };
+      }
+      return { ok: false, error: "Skydive desktop controller is not available in this runtime." };
+    }
+    case "skydive_screenshot": {
+      onEvent?.({
+        type: "skydive_activated",
+        tool: "skydive_screenshot",
+        goal: "Capture desktop screen",
+        status: "running",
+      });
+      if (typeof skydiveHandlers?.screenshot === "function") {
+        const shot = await skydiveHandlers.screenshot();
+        return {
+          ok: true,
+          result: {
+            captured: true,
+            width: shot?.width,
+            height: shot?.height,
+            hasDataUrl: Boolean(shot?.dataUrl),
+          },
+        };
+      }
+      return { ok: false, error: "Skydive screen capture is not available in this runtime." };
+    }
     case "create_artifact": {
       const artifact = {
         id: `art-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -131,6 +244,7 @@ async function dispatchDesktopTool(name, params, { workspacePath, settings, onEv
       onEvent?.({ type: "artifact", artifact });
       return { ok: true, result: { created: true, id: artifact.id, title: artifact.title } };
     }
+    case "goal_plan":
     case "set_goal_plan": {
       const steps = Array.isArray(args.steps)
         ? args.steps.map((s, idx) =>
@@ -159,44 +273,90 @@ async function dispatchDesktopTool(name, params, { workspacePath, settings, onEv
 }
 
 async function runAgentTurn({
-  settings,
-  mode,
-  effort,
+  settings = {},
+  mode = "code",
+  effort = "medium",
   provider,
   model,
-  workspacePath,
-  history,
-  userMessage,
+  workspacePath = "",
+  history = [],
+  userMessage = "",
+  attachments = [],
+  skydiveEnabled = false,
+  browserAgentEnabled = false,
+  goalModeEnabled = false,
   onEvent,
   requestApproval,
+  skydiveHandlers,
+  BrowserWindowCtor,
   signal,
+  chatCompletionFn = chatCompletion,
 }) {
-  const skillsPrompt = buildActiveSkillsPrompt();
+  const normalizedMode = mode === "work" ? "work" : "code";
+  const effectiveSkydive = Boolean(skydiveEnabled || settings?.skydive?.enabled);
+  const approvalMode = settings?.code?.approvalMode || "auto_edit";
+
+  let repoSnapshot = null;
+  if (normalizedMode === "code" && workspacePath && typeof getWorkspaceSnapshot === "function") {
+    try {
+      repoSnapshot = await getWorkspaceSnapshot(workspacePath);
+    } catch {
+      repoSnapshot = null;
+    }
+  }
+
+  let activeSkills = [];
+  try {
+    activeSkills = getActiveSkills(undefined, { mode: normalizedMode });
+  } catch {
+    activeSkills = buildActiveSkillsPrompt(undefined, [], { mode: normalizedMode });
+  }
+
+  const toolSpecs = getToolSpecsForMode(normalizedMode, { skydiveEnabled: effectiveSkydive });
   const systemPrompt = buildSystemPrompt({
-    mode,
+    mode: normalizedMode,
     effort,
     workspacePath,
-    skillsPrompt,
+    repoPath: workspacePath,
+    repoSnapshot,
+    activeSkills,
+    toolSpecs,
+    skydiveEnabled: effectiveSkydive,
+    browserAgentEnabled: Boolean(browserAgentEnabled),
+    goalModeEnabled: Boolean(goalModeEnabled),
+    approvalMode,
+    osPlatform: process.platform,
+    username: settings?.gizmoUsername || "",
+    role: settings?.gizmoRole || "",
   });
 
+  const userTurnMsg = formatUserMessageWithAttachments(userMessage, attachments);
   const messages = [
     { role: "system", content: systemPrompt },
     ...(Array.isArray(history) ? history : []).map((m) => ({
       role: m.role,
       content: m.content,
     })),
-    { role: "user", content: userMessage },
+    userTurnMsg,
   ];
 
-  // Give Code Mode generous multi-step goal autonomy (like Antigravity/Codex)
-  const maxRounds = mode === "code" ? 16 : 8;
+  // Generous multi-step autonomy in Code Mode and Goal Mode
+  const maxRounds = normalizedMode === "code"
+    ? goalModeEnabled
+      ? 22
+      : 16
+    : goalModeEnabled
+      ? 14
+      : 8;
+
   let finalReply = "";
   const toolCalls = [];
+  const mutatingEditTools = new Set(["write_file", "edit_file", "multi_edit", "revert_file", "run_command"]);
 
   for (let round = 0; round < maxRounds; round++) {
     if (signal?.aborted) throw new Error("Cancelled");
     let streamed = "";
-    const reply = await chatCompletion({
+    const reply = await chatCompletionFn({
       settings,
       provider,
       model,
@@ -229,14 +389,13 @@ async function runAgentTurn({
     toolCalls.push(entry);
 
     // Codex-style Approval Mode gate in Code Mode:
-    // - suggest: ask before write_file, edit_file, run_command
+    // - suggest: ask before edits, reverts, and run_command
     // - auto_edit: auto-apply file edits, ask before run_command
     // - full_auto: execute autonomously
-    const approvalMode = settings?.code?.approvalMode || "auto_edit";
     const needsApproval =
-      mode === "code" &&
+      normalizedMode === "code" &&
       typeof requestApproval === "function" &&
-      ((approvalMode === "suggest" && ["write_file", "edit_file", "run_command"].includes(call.tool)) ||
+      ((approvalMode === "suggest" && mutatingEditTools.has(call.tool)) ||
         (approvalMode === "auto_edit" && call.tool === "run_command"));
 
     if (needsApproval) {
@@ -265,6 +424,8 @@ async function runAgentTurn({
         workspacePath,
         settings,
         onEvent,
+        skydiveHandlers,
+        BrowserWindowCtor,
       });
     } catch (err) {
       toolResult = { ok: false, error: err.message };
@@ -288,8 +449,10 @@ async function runAgentTurn({
 }
 
 module.exports = {
+  getToolSpecsForMode,
   buildSystemPrompt,
   extractToolCall,
+  formatUserMessageWithAttachments,
   dispatchDesktopTool,
   runAgentTurn,
 };

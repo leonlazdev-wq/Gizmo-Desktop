@@ -1,0 +1,183 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <!-- Deep Dark Slate Squircle Backdrop -->
+    <linearGradient id="gz-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#171e2b"/>
+      <stop offset="48%" stop-color="#0d1118"/>
+      <stop offset="100%" stop-color="#080b10"/>
+    </linearGradient>
+
+    <!-- Ambient Gizmo Cyan Illumination -->
+    <radialGradient id="gz-glow-top" cx="68%" cy="24%" r="62%">
+      <stop offset="0%" stop-color="#06b6d4" stop-opacity="0.30"/>
+      <stop offset="46%" stop-color="#0891b2" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#06b6d4" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="gz-glow-core" cx="48%" cy="54%" r="40%">
+      <stop offset="0%" stop-color="#22d3ee" stop-opacity="0.22"/>
+      <stop offset="58%" stop-color="#06b6d4" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#06b6d4" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Outer Squircle Cyan-Slate Specular Rim -->
+    <linearGradient id="gz-rim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#a5f3fc" stop-opacity="0.58"/>
+      <stop offset="28%" stop-color="#22d3ee" stop-opacity="0.24"/>
+      <stop offset="65%" stop-color="#334155" stop-opacity="0.40"/>
+      <stop offset="100%" stop-color="#06b6d4" stop-opacity="0.46"/>
+    </linearGradient>
+
+    <!-- Inner Glass Top Highlight -->
+    <linearGradient id="gz-inner-rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#e0f2fe" stop-opacity="0.15"/>
+      <stop offset="40%" stop-color="#22d3ee" stop-opacity="0.02"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.35"/>
+    </linearGradient>
+
+    <!-- Unified Neural-Prism G Gradient -->
+    <linearGradient id="gz-g-grad" x1="0.12" y1="0.04" x2="0.90" y2="0.96">
+      <stop offset="0%" stop-color="#cffafe"/>
+      <stop offset="24%" stop-color="#22d3ee"/>
+      <stop offset="64%" stop-color="#06b6d4"/>
+      <stop offset="100%" stop-color="#0e7490"/>
+    </linearGradient>
+
+    <!-- Subtle Depth Facet on Lower-Right Curve & Crossbar -->
+    <linearGradient id="gz-facet" x1="0" y1="0" x2="1" y2="0.8">
+      <stop offset="0%" stop-color="#ecfeff" stop-opacity="0.32"/>
+      <stop offset="55%" stop-color="#22d3ee" stop-opacity="0.04"/>
+      <stop offset="100%" stop-color="#083344" stop-opacity="0.28"/>
+    </linearGradient>
+
+    <!-- Luminous Aperture Node Gradient -->
+    <linearGradient id="gz-node" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="45%" stop-color="#67e8f9"/>
+      <stop offset="100%" stop-color="#06b6d4"/>
+    </linearGradient>
+
+    <!-- Clip Path for Crisp Inner Specular Ridge -->
+    <clipPath id="gz-g-clip">
+      <path d="M 355.27 160.14
+               A 138 138 0 1 0 391.90 232.00
+               L 266 232
+               C 259.4 232 254 237.4 254 244
+               L 254 274
+               C 254 280.6 259.4 286 266 286
+               L 332.32 286.00
+               A 82 82 0 1 1 314.99 199.04
+               Z"/>
+    </clipPath>
+
+    <!-- Soft Ambient Glow Filters -->
+    <filter id="gz-soft-glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="16" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <filter id="gz-node-glow" x="-100%" y="-100%" width="300%" height="300%">
+      <feGaussianBlur stdDeviation="9" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Squircle Container (28px safe margin prevents edge clipping) -->
+  <rect x="28" y="28" width="456" height="456" rx="108" fill="url(#gz-bg)"/>
+  <rect x="28" y="28" width="456" height="456" rx="108" fill="url(#gz-glow-top)"/>
+  <rect x="28" y="28" width="456" height="456" rx="108" fill="url(#gz-glow-core)"/>
+
+  <!-- Precision Subtle Cyber-Aperture Reticle -->
+  <circle cx="256" cy="256" r="182" fill="none" stroke="#22d3ee" stroke-opacity="0.14" stroke-width="2" stroke-dasharray="16 14 5 14"/>
+  <circle cx="256" cy="256" r="164" fill="none" stroke="#94a3b8" stroke-opacity="0.08" stroke-width="1.5"/>
+  <g stroke="#22d3ee" stroke-opacity="0.34" stroke-width="2.5" stroke-linecap="round">
+    <line x1="256" y1="62" x2="256" y2="76"/>
+    <line x1="256" y1="436" x2="256" y2="450"/>
+    <line x1="62" y1="256" x2="76" y2="256"/>
+    <line x1="436" y1="256" x2="450" y2="256"/>
+  </g>
+
+  <!-- Inner Glass Edge & Outer Cyan Rim -->
+  <rect x="34" y="34" width="444" height="444" rx="102" fill="none" stroke="url(#gz-inner-rim)" stroke-width="2"/>
+  <rect x="28" y="28" width="456" height="456" rx="108" fill="none" stroke="url(#gz-rim)" stroke-width="4.5"/>
+
+  <!-- Soft Cyan Halo Behind the G Monogram -->
+  <path
+    d="M 355.27 160.14
+       A 138 138 0 1 0 391.90 232.00
+       L 266 232
+       C 259.4 232 254 237.4 254 244
+       L 254 274
+       C 254 280.6 259.4 286 266 286
+       L 332.32 286.00
+       A 82 82 0 1 1 314.99 199.04
+       Z"
+    fill="#06b6d4"
+    opacity="0.34"
+    filter="url(#gz-soft-glow)"
+  />
+
+  <!-- Primary Seamless Geometric Cyber-Aperture "G" Monogram -->
+  <path
+    d="M 355.27 160.14
+       A 138 138 0 1 0 391.90 232.00
+       L 266 232
+       C 259.4 232 254 237.4 254 244
+       L 254 274
+       C 254 280.6 259.4 286 266 286
+       L 332.32 286.00
+       A 82 82 0 1 1 314.99 199.04
+       Z"
+    fill="url(#gz-g-grad)"
+  />
+
+  <!-- Clipped Internal Glass Specular Ridges & Prism Facet -->
+  <g clip-path="url(#gz-g-clip)">
+    <!-- Subtle diagonal light-plane across the lower right for 3D prism depth -->
+    <polygon points="254,232 396,232 396,286 254,286" fill="url(#gz-facet)"/>
+    <polygon points="330,286 402,286 355,405 270,382" fill="#083344" opacity="0.18"/>
+    <!-- Razor-sharp upper-left inner rim reflection -->
+    <path
+      d="M 333.78 163.31 A 121 121 0 0 0 139.69 222.65"
+      fill="none"
+      stroke="#ecfeff"
+      stroke-opacity="0.48"
+      stroke-width="3.5"
+      stroke-linecap="round"
+    />
+    <!-- Top edge highlight along the crossbar -->
+    <line x1="264" y1="236" x2="394" y2="236" stroke="#ecfeff" stroke-opacity="0.55" stroke-width="3" stroke-linecap="round"/>
+    <!-- Outer crisp bezel stroke -->
+    <path
+      d="M 355.27 160.14
+         A 138 138 0 1 0 391.90 232.00
+         L 266 232
+         C 259.4 232 254 237.4 254 244
+         L 254 274
+         C 254 280.6 259.4 286 266 286
+         L 332.32 286.00
+         A 82 82 0 1 1 314.99 199.04
+         Z"
+      fill="none"
+      stroke="#cffafe"
+      stroke-opacity="0.34"
+      stroke-width="3"
+    />
+  </g>
+
+  <!-- Signature Aperture Neural-Spark Node (in upper-right opening) -->
+  <g filter="url(#gz-node-glow)">
+    <path
+      d="M 366 177
+         Q 366 196 385 196
+         Q 366 196 366 215
+         Q 366 196 347 196
+         Q 366 196 366 177 Z"
+      fill="url(#gz-node)"
+    />
+  </g>
+</svg>

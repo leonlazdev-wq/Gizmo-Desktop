@@ -58,6 +58,24 @@ const EFFORT_PROFILES = {
 
 const ADMIN_ONLY_GIZMO_PROVIDERS = new Set(["local", "xkiro", "opencode", "zen", "opencode-zen"]);
 
+// Discontinued upstream models that must always be stripped from discovery
+// even if an un-restarted Gizmo Server or cached catalog still returns them.
+const DISCONTINUED_MODEL_PATTERNS = [
+  /muse[-_ ]?spark[-_ ]?1\.3[-_ ]?contributor[-_ ]?free/i,
+  /^((opencode|zen|opencode-zen)[:/])?muse[-_ ]?spark[-_ ]?1\.3$/i,
+  /muse\s+spark\s+1\.3\s+contributor\s+free/i,
+  /muse\s+spark\s+1\.3\s*[—–-]\s*free\s*\((zen|opencode)\)/i,
+  /muse\s+spark\s+1\.3\s*\((zen|opencode)\)/i,
+];
+
+function isDiscontinuedModel(id, label) {
+  const idText = String(id || "").trim();
+  const labelText = String(label || "").trim();
+  return DISCONTINUED_MODEL_PATTERNS.some(
+    (pattern) => pattern.test(idText) || pattern.test(labelText),
+  );
+}
+
 function cleanBaseUrl(url) {
   return String(url || "").trim().replace(/\/+$/, "");
 }
@@ -247,8 +265,9 @@ function extractCatalogModels(catalogData, providerId, providerMeta = null) {
   for (const item of raw) {
     const id = String(typeof item === "string" ? item : item?.id || item?.name || "").trim();
     if (!id || seen.has(id)) continue;
-    seen.add(id);
     const label = String(typeof item === "string" ? item : item?.label || item?.name || id).trim();
+    if (isDiscontinuedModel(id, label)) continue;
+    seen.add(id);
     const vision =
       typeof item === "object" && item !== null && typeof item.vision === "boolean"
         ? item.vision
@@ -352,6 +371,7 @@ function buildNvidiaGroup({ settings, customModels, serverNvidiaConfigured, serv
         : NVIDIA_FREE_TIER_MODELS;
     const seen = new Set();
     const nimModels = baseList
+      .filter((m) => !isDiscontinuedModel(m.id, m.label))
       .map((m) => ({
         id: `nvidia:${m.id}`,
         label: m.label || m.id,
@@ -564,6 +584,7 @@ async function discoverModels(settings) {
         const homeSeen = new Set();
         const addHomeModel = (entry) => {
           if (!entry?.id || homeSeen.has(entry.id)) return;
+          if (isDiscontinuedModel(entry.rawModel || entry.id, entry.label)) return;
           homeSeen.add(entry.id);
           homeModels.push(entry);
         };
@@ -606,6 +627,7 @@ async function discoverModels(settings) {
         const accountSeen = new Set();
         const addAccountModel = (entry) => {
           if (!entry?.id || homeSeen.has(entry.id) || accountSeen.has(entry.id)) return;
+          if (isDiscontinuedModel(entry.rawModel || entry.id, entry.label)) return;
           accountSeen.add(entry.id);
           accountModels.push(entry);
         };
@@ -859,7 +881,7 @@ async function discoverModels(settings) {
           if (!p.configured) continue;
           const provModels = extractCatalogModels(catalogData, pid, p);
           for (const m of provModels.slice(0, 25)) {
-            if (isMuseModel(m.id, m.label)) continue;
+            if (isMuseModel(m.id, m.label) || isDiscontinuedModel(m.id, m.label)) continue;
             const fullId = `${pid}:${m.id}`;
             if (accountSeen.has(fullId)) continue;
             accountSeen.add(fullId);
@@ -923,8 +945,17 @@ async function discoverModels(settings) {
         ...localGroups,
       ];
 
+  const filteredGroups = groups
+    .map((group) => ({
+      ...group,
+      models: Array.isArray(group.models)
+        ? group.models.filter((m) => !isDiscontinuedModel(m.rawModel || m.id, m.label))
+        : [],
+    }))
+    .filter((group) => group.models.length > 0 || group.needsModelId);
+
   return {
-    groups,
+    groups: filteredGroups,
     status,
     authRequired,
     auth: {
@@ -1486,9 +1517,11 @@ async function chatCompletion({
 
 module.exports = {
   NVIDIA_FREE_TIER_MODELS,
+  DISCONTINUED_MODEL_PATTERNS,
   EFFORT_PROFILES,
   cleanBaseUrl,
   normalizeGizmoRole,
+  isDiscontinuedModel,
   gizmoHeaders,
   loginGizmo,
   checkGizmoAuth,

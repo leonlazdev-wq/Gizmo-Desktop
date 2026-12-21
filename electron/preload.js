@@ -24,9 +24,16 @@ contextBridge.exposeInMainWorld("gizmo", {
 
   // Chat / Code / Work Agent
   sendChat: (payload) => ipcRenderer.invoke("chat:send", payload),
+  agentRun: (payload) => ipcRenderer.invoke("agent:run", payload),
+  runAgent: (payload) => ipcRenderer.invoke("agent:run", payload),
   approveChatTool: (approved) => ipcRenderer.invoke("chat:approveTool", { approved }),
   abortChat: () => ipcRenderer.invoke("chat:abort"),
   onChatEvent: (fn) => subscribe("chat:event", fn),
+  onAgentEvent: (fn) => subscribe("agent:event", fn),
+
+  // Composer + Attachments & Screen Context
+  pickAttachmentFiles: () => ipcRenderer.invoke("dialog:pickAttachments"),
+  captureScreenContext: () => ipcRenderer.invoke("context:captureScreen"),
 
   // Code Mode Workspace
   pickWorkspace: () => ipcRenderer.invoke("workspace:pick"),

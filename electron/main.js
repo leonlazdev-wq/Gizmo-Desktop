@@ -17,8 +17,15 @@ const {
 const { loadSettings, loadPublicSettings, saveSettings, loadSessions, saveSessions } = require("./settings-store");
 const { listSkills, createOrUpdateSkill, toggleSkill, deleteCustomSkill } = require("./skills-store");
 const { listFiles, readFile, writeFile, revertFile, gitInfo, gitDiff, runCommand } = require("./workspace-tools");
-const { addMemory, deleteLocalMemory, searchMemory, GIZMO_WEB_TOOL_DEFINITIONS } = require("./gizmo-tools");
-const { dispatchDesktopTool } = require("./agent-loop");
+const {
+  addMemory,
+  deleteLocalMemory,
+  searchMemory,
+  GIZMO_WEB_TOOL_DEFINITIONS,
+  BROWSER_TOOL_DEFINITIONS,
+  SKYDIVE_TOOL_DEFINITIONS,
+} = require("./gizmo-tools");
+const { dispatchDesktopTool, runAgentTurn } = require("./agent-loop");
 const {
   loginGizmo,
   checkGizmoAuth,
@@ -27,9 +34,11 @@ const {
   cleanBaseUrl,
   gizmoHeaders,
 } = require("./provider-client");
-const { runAgentTurn } = require("./agent-loop");
 const { DesktopDriver } = require("./skydive/desktop-driver");
 const { SkydiveEngine } = require("./skydive/engine");
+
+const APP_ICON_PATH = path.join(__dirname, "..", "assets", "icon.png");
+const TRAY_ICON_PATH = path.join(__dirname, "..", "assets", "tray-icon.png");
 
 let mainWindow = null;
 let overlayWindow = null;
@@ -160,7 +169,7 @@ function createMainWindow() {
     minHeight: 680,
     backgroundColor: "#09090b",
     title: "Gizmo Desktop",
-    icon: path.join(__dirname, "..", "assets", "icon.png"),
+    icon: fs.existsSync(APP_ICON_PATH) ? APP_ICON_PATH : undefined,
     titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
     autoHideMenuBar: true,
     webPreferences: {
@@ -195,8 +204,10 @@ function createMainWindow() {
 function createTray() {
   if (tray) return tray;
   try {
-    const icon = nativeImage.createFromPath(path.join(__dirname, "..", "assets", "icon.png"));
-    tray = new Tray(icon.resize({ width: 20, height: 20 }));
+    const chosenIconPath = fs.existsSync(TRAY_ICON_PATH) ? TRAY_ICON_PATH : APP_ICON_PATH;
+    const rawIcon = nativeImage.createFromPath(chosenIconPath);
+    const trayIcon = rawIcon.isEmpty() ? rawIcon : rawIcon.resize({ width: 20, height: 20 });
+    tray = new Tray(trayIcon);
     tray.setToolTip('Gizmo Desktop — Press Ctrl+Shift+G for "Hey Gizmo"');
     const showAndMode = (mode) => {
       if (!mainWindow || mainWindow.isDestroyed()) createMainWindow();
@@ -374,7 +385,24 @@ ipcMain.handle("gizmo:syncKeys", async () => {
 
 // ── IPC: Chat / Code Mode / Work Mode Agent ──────────────────────────────────
 
-ipcMain.handle("chat:send", async (evt, payload) => {
+function buildSkydiveHandlers(settings, { provider, model } = {}) {
+  return {
+    run: ({ goal, executionMode, typingSpeed }) => {
+      skydiveEngine.run({
+        goal,
+        settings,
+        executionMode,
+        provider: provider || settings.activeProvider,
+        model: model || settings.activeModel,
+        typingSpeed,
+      });
+      return { started: true, goal };
+    },
+    screenshot: async () => desktopDriver.captureScreen(),
+  };
+}
+
+async function handleAgentRun(evt, payload = {}, eventChannel = "chat:event") {
   if (activeChatAbort) {
     activeChatAbort.abort(new Error("Superseded"));
   }
@@ -385,30 +413,37 @@ ipcMain.handle("chat:send", async (evt, payload) => {
   const ctrl = new AbortController();
   activeChatAbort = ctrl;
   const settings = loadSettings();
+  const provider = payload.provider || settings.activeProvider;
+  const model = payload.model || settings.activeModel;
 
   try {
     const result = await runAgentTurn({
       settings,
       mode: payload.mode || settings.mode || "code",
       effort: payload.effort || settings.effort || "medium",
-      provider: payload.provider || settings.activeProvider,
-      model: payload.model || settings.activeModel,
+      provider,
+      model,
       workspacePath: payload.workspacePath ?? settings.workspacePath,
       history: payload.history || [],
-      userMessage: payload.message || "",
+      userMessage: payload.message || payload.userMessage || "",
+      attachments: Array.isArray(payload.attachments) ? payload.attachments : [],
+      skydiveEnabled: Boolean(payload.skydiveEnabled),
+      goalModeEnabled: Boolean(payload.goalModeEnabled),
+      browserAgentEnabled: Boolean(payload.browserAgentEnabled),
+      skydiveHandlers: buildSkydiveHandlers(settings, { provider, model }),
       signal: ctrl.signal,
       requestApproval: () =>
         new Promise((resolve) => {
           pendingToolApproval = { resolve };
         }),
       onEvent: (event) => {
-        evt.sender.send("chat:event", { requestId: payload.requestId, ...event });
+        evt.sender.send(eventChannel, { requestId: payload.requestId, ...event });
       },
     });
     return { ok: true, ...result };
   } catch (err) {
     const message = ctrl.signal.aborted ? "Stopped by user." : err.message;
-    evt.sender.send("chat:event", {
+    evt.sender.send(eventChannel, {
       requestId: payload.requestId,
       type: "error",
       error: message,
@@ -417,6 +452,105 @@ ipcMain.handle("chat:send", async (evt, payload) => {
   } finally {
     if (activeChatAbort === ctrl) activeChatAbort = null;
     pendingToolApproval = null;
+  }
+}
+
+ipcMain.handle("chat:send", async (evt, payload) => handleAgentRun(evt, payload, "chat:event"));
+ipcMain.handle("agent:run", async (evt, payload) => handleAgentRun(evt, payload, "agent:event"));
+
+ipcMain.handle("dialog:pickAttachments", async () => {
+  const result = await dialog.showOpenDialog(mainWindow, {
+    properties: ["openFile", "multiSelections"],
+    title: "Attach Files or Images",
+  });
+  if (result.canceled || !result.filePaths.length) {
+    return { canceled: true, attachments: [] };
+  }
+
+  const IMAGE_MIME = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+  };
+  const MAX_TEXT_BYTES = 256 * 1024;
+  const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+  const attachments = [];
+
+  for (const filePath of result.filePaths) {
+    try {
+      const st = fs.statSync(filePath);
+      if (!st.isFile()) continue;
+      const name = path.basename(filePath);
+      const ext = path.extname(name).toLowerCase();
+      const id = `att-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+      if (IMAGE_MIME[ext]) {
+        if (st.size <= MAX_IMAGE_BYTES) {
+          const b64 = fs.readFileSync(filePath).toString("base64");
+          attachments.push({
+            id,
+            kind: "file",
+            name,
+            path: filePath,
+            size: st.size,
+            mimeType: IMAGE_MIME[ext],
+            dataUrl: `data:${IMAGE_MIME[ext]};base64,${b64}`,
+          });
+        } else {
+          attachments.push({ id, kind: "file", name, path: filePath, size: st.size, mimeType: IMAGE_MIME[ext] });
+        }
+        continue;
+      }
+
+      if (st.size <= MAX_TEXT_BYTES) {
+        const buf = fs.readFileSync(filePath);
+        const isBinary = buf.subarray(0, Math.min(buf.length, 4096)).includes(0);
+        if (!isBinary) {
+          attachments.push({
+            id,
+            kind: "file",
+            name,
+            path: filePath,
+            size: st.size,
+            mimeType: "text/plain",
+            content: buf.toString("utf8"),
+          });
+          continue;
+        }
+      }
+
+      attachments.push({ id, kind: "file", name, path: filePath, size: st.size, mimeType: "application/octet-stream" });
+    } catch {
+      // Skip unreadable files
+    }
+  }
+
+  return { canceled: false, attachments };
+});
+
+ipcMain.handle("context:captureScreen", async () => {
+  try {
+    const shot = await desktopDriver.captureScreen();
+    const dataUrl = String(shot?.dataUrl || "");
+    const base64Bytes = dataUrl.includes(",") ? Math.floor((dataUrl.length - dataUrl.indexOf(",") - 1) * 0.75) : 0;
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(11, 19);
+    return {
+      ok: true,
+      attachment: {
+        id: `shot-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        kind: "screenshot",
+        name: `screen-${stamp}.png`,
+        dataUrl,
+        width: shot?.width,
+        height: shot?.height,
+        size: base64Bytes,
+        mimeType: "image/png",
+      },
+    };
+  } catch (err) {
+    return { ok: false, error: err.message };
   }
 });
 
@@ -488,14 +622,24 @@ ipcMain.handle("workspace:revert", (_evt, { workspacePath, relPath }) => {
 
 // ── IPC: Gizmo Tools & Memory ────────────────────────────────────────────────
 
-ipcMain.handle("tools:catalog", () => GIZMO_WEB_TOOL_DEFINITIONS);
+ipcMain.handle("tools:catalog", () => [
+  ...GIZMO_WEB_TOOL_DEFINITIONS,
+  ...BROWSER_TOOL_DEFINITIONS,
+  ...SKYDIVE_TOOL_DEFINITIONS,
+]);
 
-ipcMain.handle("tools:run", async (_evt, { name, params }) => {
+ipcMain.handle("tools:run", async (evt, { name, params }) => {
   try {
     const settings = loadSettings();
     return await dispatchDesktopTool(name, params || {}, {
       workspacePath: settings.workspacePath,
       settings,
+      skydiveHandlers: buildSkydiveHandlers(settings),
+      onEvent: (event) => {
+        if (event && ["browser_activated", "browser_update", "skydive_activated"].includes(event.type)) {
+          evt.sender.send("chat:event", event);
+        }
+      },
     });
   } catch (err) {
     return { ok: false, error: err.message };

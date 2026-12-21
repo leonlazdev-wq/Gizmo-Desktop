@@ -2,7 +2,7 @@
 $ErrorActionPreference = "Stop"
 $AppDir = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $ElectronExe = Join-Path $AppDir "node_modules\electron\dist\electron.exe"
-$IconPath = Join-Path $AppDir "assets\icon.png"
+$IconPath = Join-Path $AppDir "assets\icon.ico"
 
 if (-not (Test-Path (Join-Path $AppDir "dist\index.html"))) {
   Push-Location $AppDir
@@ -22,7 +22,11 @@ foreach ($Lnk in $Targets) {
   $Shortcut.Arguments = "`"$AppDir`""
   $Shortcut.WorkingDirectory = $AppDir
   $Shortcut.Description = "Gizmo Desktop - AI Code, Work, Agent & Hey Gizmo Skydive Studio"
-  if (Test-Path $IconPath) { $Shortcut.IconLocation = $ElectronExe }
+  if (Test-Path $IconPath) {
+    $Shortcut.IconLocation = "$IconPath,0"
+  } elseif (Test-Path $ElectronExe) {
+    $Shortcut.IconLocation = "$ElectronExe,0"
+  }
   $Shortcut.Save()
   Write-Host "Created shortcut: $Lnk"
 }
@@ -34,3 +38,4 @@ Set-ItemProperty -Path $RegBase -Name "(Default)" -Value "URL:Gizmo Desktop Prot
 Set-ItemProperty -Path $RegBase -Name "URL Protocol" -Value ""
 Set-ItemProperty -Path "$RegBase\shell\open\command" -Name "(Default)" -Value "`"$ElectronExe`" `"$AppDir`" `"%1`""
 Write-Host "Registered gizmo:// protocol handler."
+Write-Host "Using icon: $IconPath"
