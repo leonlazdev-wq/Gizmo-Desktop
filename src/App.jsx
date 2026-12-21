@@ -92,6 +92,7 @@ export default function App() {
   const [pendingToolApproval, setPendingToolApproval] = useState(null);
   const activeReqRef = useRef(null);
   const selectedSkillsRef = useRef([]);
+  const contextCompactedRef = useRef(false);
 
   // Modals / Drawers
   const [skillsOpen, setSkillsOpen] = useState(false);
@@ -343,6 +344,8 @@ export default function App() {
         if (!selectedSkillsRef.current.some((skill) => skill.id === evt.skill.id)) {
           selectedSkillsRef.current = [...selectedSkillsRef.current, evt.skill];
         }
+      } else if (evt.type === "context_compacted") {
+        contextCompactedRef.current = true;
       } else if (evt.type === "round_text") {
         setStreamingText(evt.text || "");
       } else if (evt.type === "thinking") {
@@ -497,6 +500,7 @@ export default function App() {
               error: evt.type === "error" ? evt.error : "",
               toolCalls: evt.toolCalls || [],
               selectedSkills: selectedSkillsRef.current,
+              contextCompacted: contextCompactedRef.current,
               stopReason: evt.stopReason || null,
               provider: settings?.activeProvider,
               model: settings?.activeModel,
@@ -776,6 +780,7 @@ export default function App() {
     const requestId = `req-${Date.now()}`;
     activeReqRef.current = requestId;
     selectedSkillsRef.current = [];
+    contextCompactedRef.current = false;
 
     const payload = {
       requestId,

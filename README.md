@@ -119,6 +119,12 @@ Gizmo can find additional skills with `list_skills` and read their instructions
 with `read_skill`. Long skills are read in pages using `nextOffset`. Set
 `enabled: false` in a project skill's front matter to exclude it.
 
+For long conversations, Gizmo retains the current task and system instructions,
+keeps recent tool results and summarizes older actions. Adjust the character
+budget in **Settings → Code Mode** for your model's context window. The budget
+is approximate and can be exceeded to retain essential instructions and the
+latest tool result.
+
 ### Interrupted streams
 
 Desktop retries a lost raw-chat connection once when no output has arrived. An interrupted

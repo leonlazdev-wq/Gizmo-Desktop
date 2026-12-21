@@ -34,6 +34,7 @@ const {
   SKILL_TOOL_SPECS, getSkillCatalog, readSkill, selectSkills, listSkillsForQuery, skillQueryForTurn,
 } = require("./skill-catalog");
 const { readProjectInstructions } = require("./project-context");
+const { compactAgentMessages, summarizeToolRound } = require("./context-budget");
 const { buildSystemPrompt: buildEliteSystemPrompt } = require("./system-prompt");
 
 const TOOL_ALIASES = {
@@ -908,6 +909,21 @@ async function runAgentTurn({
     }),
     userTurnMsg,
   ];
+  const turnStart = messages.length - 1;
+  const roundSummaries = new Map();
+  const scopedInstructionMemory = new Map();
+  let contextNotified = false;
+  const modelMessages = () => {
+    const result = compactAgentMessages(messages, {
+      turnStart, summaries: roundSummaries, scopedInstructions: [...scopedInstructionMemory.values()],
+      maxChars: settings?.code?.contextBudgetChars,
+    });
+    if (result.compacted && !contextNotified) {
+      contextNotified = true;
+      onEvent?.({ type: "context_compacted" });
+    }
+    return result.messages;
+  };
 
   // Generous multi-step autonomy in Code Mode and Goal Mode
   const maxRounds = normalizedMode === "code"
@@ -942,7 +958,7 @@ async function runAgentTurn({
         settings,
         provider,
         model,
-        messages,
+        messages: modelMessages(),
         effort,
         useWebChat: false,
         signal,
@@ -1081,6 +1097,9 @@ async function runAgentTurn({
       } catch (err) {
         toolResult = { ok: false, error: err?.message || String(err) };
       }
+      for (const item of toolResult?.result?.projectInstructions || []) {
+        scopedInstructionMemory.set(item.path, item);
+      }
       entry.status = toolResult?.ok ? "done" : "error";
       entry.durationMs = Date.now() - startedAt;
       entry.result = toolResult;
@@ -1103,6 +1122,7 @@ async function runAgentTurn({
       }
     }
 
+    roundSummaries.set(messages.length, summarizeToolRound(calls, roundResults));
     messages.push({ role: "assistant", content: reply });
 
     const perToolBudget = Math.max(3500, Math.floor(16000 / Math.max(1, roundResults.length)));
@@ -1135,7 +1155,7 @@ async function runAgentTurn({
     });
     try {
       const synthesis = await chatCompletionFn({
-        settings, provider, model, messages, effort, useWebChat: false, signal,
+        settings, provider, model, messages: modelMessages(), effort, useWebChat: false, signal,
         onToken: (tok) => onEvent?.({ type: "token", token: tok, round: maxRounds }),
       });
       const { cleanText } = extractToolCalls(synthesis, toolSpecs);

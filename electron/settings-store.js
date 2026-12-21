@@ -43,6 +43,7 @@ const DEFAULT_SETTINGS = {
   // Codex-style code execution approval mode
   code: {
     approvalMode: "auto_edit", // suggest | auto_edit | full_auto
+    contextBudgetChars: 72000,
   },
 
   // Skydive ("Hey Gizmo")

@@ -20,12 +20,14 @@ import {
   MoonStars,
   Sun,
   Desktop,
+  Code,
 } from "@phosphor-icons/react";
 
 const TABS = [
   { id: "keys", label: "API Keys & Models", icon: Key },
   { id: "local", label: "Local Models", icon: Cpu },
   { id: "connections", label: "Gizmo Server", icon: PlugsConnected },
+  { id: "code", label: "Code Mode", icon: Code },
   { id: "skydive", label: "Skydive & Voice", icon: Crosshair },
   { id: "appearance", label: "Appearance", icon: Palette },
   { id: "shortcuts", label: "Shortcuts", icon: Keyboard },
@@ -223,6 +225,12 @@ export default function SettingsModal({
   const buildSavePayload = () => {
     const payload = { ...draft };
     delete payload.secrets;
+    const budget = Number(payload.code?.contextBudgetChars);
+    payload.code = {
+      ...payload.code,
+      contextBudgetChars: Number.isFinite(budget) && budget > 0
+        ? Math.min(240000, Math.max(24000, Math.floor(budget))) : 72000,
+    };
     for (const [k, val] of Object.entries(newKeys)) {
       if (String(val || "").trim()) payload[k] = String(val).trim();
     }
@@ -936,6 +944,11 @@ export default function SettingsModal({
                   </select>
                 </div>
 
+              </div>
+            )}
+
+            {tab === "code" && (
+              <div className="space-y-5">
                 {/* Code Approval Mode */}
                 <div>
                   <label
@@ -953,6 +966,19 @@ export default function SettingsModal({
                     <option value="auto_edit">Auto Edit (Edit files automatically, ask before shell)</option>
                     <option value="full_auto">Full Auto (Edit files &amp; run commands autonomously)</option>
                   </select>
+                </div>
+                <div>
+                  <label htmlFor="context-budget" className="block text-[11px] font-mono uppercase tracking-wider mb-2"
+                    style={{ color: "var(--text-muted)" }}>
+                    Conversation budget in characters
+                  </label>
+                  <input id="context-budget" type="number" min="24000" max="240000" step="1000"
+                    value={draft.code?.contextBudgetChars ?? 72000}
+                    onChange={(e) => updateNested("code", "contextBudgetChars", e.target.value)}
+                    className="gizmo-input w-full rounded-lg px-3 py-2 text-[12.5px]" />
+                  <p className="mt-2 text-[12px]" style={{ color: "var(--text-muted)" }}>
+                    Lower this for smaller model contexts. The current task and system instructions are always retained.
+                  </p>
                 </div>
               </div>
             )}

@@ -587,6 +587,12 @@ export default function ChatView({
 
                 {msg.thinking && <ThinkingBlock text={msg.thinking} />}
 
+                {msg.contextCompacted && (
+                  <div className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+                    Earlier context was condensed to fit the conversation budget.
+                  </div>
+                )}
+
                 {Array.isArray(msg.selectedSkills) && msg.selectedSkills.length > 0 && (
                   <div className="flex flex-wrap items-center gap-1.5" aria-label="Skills used for this response">
                     <span className="text-[11px]" style={{ color: "var(--text-muted)" }}>Skills</span>
