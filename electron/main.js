@@ -368,7 +368,7 @@ app.whenReady().then(() => {
   try {
     const { session } = require("electron");
     session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
-      if (["media", "audioCapture", "microphone", "clipboard-read"].includes(permission)) {
+      if (["media", "audioCapture", "microphone", "clipboard-read", "display-capture"].includes(permission)) {
         return callback(true);
       }
       callback(false);

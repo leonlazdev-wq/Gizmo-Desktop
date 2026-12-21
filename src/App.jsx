@@ -8,7 +8,7 @@ import SkillsDrawer from "./components/SkillsDrawer";
 import SettingsModal from "./components/SettingsModal";
 import LoginModal from "./components/LoginModal";
 import CommandPalette from "./components/CommandPalette";
-import { VoiceWakeController } from "./lib/wakeword";
+import { VoiceWakeController } from "./lib/wakeword.mjs";
 
 const StudioInspector = lazy(() => import("./components/StudioInspector"));
 const SkydivePanel = lazy(() => import("./components/SkydivePanel"));

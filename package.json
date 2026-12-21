@@ -6,6 +6,9 @@
   "description": "AI Desktop Studio for Code, Work, Agent Mode, and Hey Gizmo Skydive desktop control on Linux and Windows",
   "author": "leonlazdev-wq",
   "license": "MIT",
+  "engines": {
+    "node": ">=22.22.2"
+  },
   "homepage": "https://github.com/leonlazdev-wq/Gizmo-Desktop",
   "repository": {
     "type": "git",
@@ -28,22 +31,22 @@
     "dist": "npm run build:renderer && electron-builder --publish never"
   },
   "dependencies": {
-    "@phosphor-icons/react": "^2.1.7",
-    "framer-motion": "^12.6.0",
-    "koffi": "^2.10.2",
-    "marked": "^15.0.7",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "@phosphor-icons/react": "^2.1.10",
+    "framer-motion": "^15.0.3",
+    "koffi": "^3.5.1",
+    "marked": "^18.4.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "@tailwindcss/vite": "^4.0.14",
-    "@vitejs/plugin-react": "^4.3.4",
-    "concurrently": "^9.1.2",
-    "electron": "^35.1.5",
-    "electron-builder": "^26.0.12",
-    "tailwindcss": "^4.0.14",
-    "vite": "^6.2.2",
-    "wait-on": "^8.0.3"
+    "@tailwindcss/vite": "^4.3.5",
+    "@vitejs/plugin-react": "^6.3.1",
+    "concurrently": "^10.1.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.1",
+    "tailwindcss": "^4.3.5",
+    "vite": "^8.4.5",
+    "wait-on": "^9.5.1"
   },
   "build": {
     "appId": "com.gizmoai.desktop",
@@ -51,7 +54,9 @@
     "protocols": [
       {
         "name": "Gizmo Desktop Protocol",
-        "schemes": ["gizmo"]
+        "schemes": [
+          "gizmo"
+        ]
       }
     ],
     "files": [
@@ -63,7 +68,10 @@
       "electron/skydive/opensky/gnome-portal.py"
     ],
     "linux": {
-      "target": ["AppImage", "tar.gz"],
+      "target": [
+        "AppImage",
+        "tar.gz"
+      ],
       "category": "Development",
       "executableName": "gizmo-desktop",
       "syncDesktopName": true,
@@ -71,7 +79,10 @@
       "artifactName": "Gizmo-Desktop-${version}-linux-${arch}.${ext}"
     },
     "win": {
-      "target": ["nsis", "zip"],
+      "target": [
+        "nsis",
+        "zip"
+      ],
       "icon": "assets/icon.ico",
       "artifactName": "Gizmo-Desktop-${version}-win-${arch}.${ext}"
     },
@@ -90,5 +101,16 @@
     "electron-winstaller": true,
     "esbuild": true,
     "koffi": true
+  },
+  "overrides": {
+    "app-builder-lib": {
+      "minimatch": "^11.0.21",
+      "plist": "^5.0.1",
+      "semver": "^7.8.6",
+      "tar": "^8.1.12"
+    },
+    "@electron/rebuild": {
+      "node-gyp": "^13.2.0"
+    }
   }
 }

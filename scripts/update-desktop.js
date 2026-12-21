@@ -31,7 +31,13 @@ function update() {
     return;
   }
   if (args.some((arg) => arg !== "--launch")) throw new Error("Usage: node scripts/update-desktop.js [--launch]");
-  if (Number(process.versions.node.split(".")[0]) < 20) throw new Error("Node.js 20 or newer is required.");
+  const [nodeMajor, nodeMinor, nodePatch] = process.versions.node.split(".").map(Number);
+  if (
+    nodeMajor < 22 ||
+    (nodeMajor === 22 && (nodeMinor < 22 || (nodeMinor === 22 && nodePatch < 2)))
+  ) {
+    throw new Error("Node.js 22.22.2 or newer is required.");
+  }
   if (run("git", ["branch", "--show-current"], true) !== "main") {
     throw new Error("Check out the main branch before updating.");
   }

@@ -62,7 +62,7 @@ app.whenReady().then(async () => {
   await until("document.body.innerText.includes('Earlier context was condensed')");
   await clickButton("Continue work");
   await until("document.body.innerText.includes('Completed after retry.')");
-  await until("document.querySelector('[aria-label=\"Revert src/item.js\"]')");
+  await until("Boolean(document.querySelector('[aria-label=\"Revert src/item.js\"]'))");
   await js("document.querySelector('[aria-label=\"Revert src/item.js\"]').click()");
   await until("document.querySelector('[role=alert]')?.textContent.includes('File changed since the last edit')");
   await js("document.querySelector('[aria-label=\"Revert src/item.js\"]').click()");

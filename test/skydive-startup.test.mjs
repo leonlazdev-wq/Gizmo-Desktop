@@ -1,10 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
 const { VoiceSession } = require("../electron/skydive/voice-session");
 const { createHotkeyManager } = require("../electron/skydive/hotkey-manager");
+
+test("Electron screen-capture permission is allowed for Skydive on recent Electron releases", () => {
+  const mainSource = fs.readFileSync(new URL("../electron/main.js", import.meta.url), "utf8");
+  assert.match(mainSource, /"display-capture"/);
+});
 
 function voiceFixture() {
   const timers = new Map(), states = [], sessions = [], results = [];

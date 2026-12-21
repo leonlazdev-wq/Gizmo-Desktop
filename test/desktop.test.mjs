@@ -26,7 +26,7 @@ const {
   runAgentTurn,
 } = require("../electron/agent-loop");
 const gizmoTools = require("../electron/gizmo-tools");
-const { parseWakeCommand } = await import("../src/lib/wakeword.js");
+const { parseWakeCommand } = await import("../src/lib/wakeword.mjs");
 
 function makeTempDir() {
   return fs.mkdtempSync(path.join(os.tmpdir(), "gizmo-desktop-test-"));

@@ -78,12 +78,12 @@ test("updater stops before building or launching when tests fail", { skip: proce
   }
 });
 
-test("updater stops before changing files when Node is older than 20", { skip: process.platform === "win32" }, () => {
+test("updater stops before changing files when Node is older than 22.22.2", { skip: process.platform === "win32" }, () => {
   const f = fixture();
   try {
     const result = f.run({ GIZMO_TEST_NODE_SUPPORTED: "false" });
     assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /requires Node\.js 20 or newer/);
+    assert.match(result.stderr, /requires Node\.js 22\.22\.2 or newer/);
     assert.equal(fs.existsSync(f.log), false);
   } finally {
     f.cleanup();

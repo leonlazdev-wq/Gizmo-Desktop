@@ -10,7 +10,10 @@ const profile = path.join(temporary, "profile");
 fs.mkdirSync(profile);
 let status = 1;
 try {
-  const result = spawnSync(electron, [path.join(root, "ui-smoke", "main.cjs")], {
+  const args = [];
+  if (process.platform === "linux" && process.env.DISPLAY) args.push("--ozone-platform=x11");
+  args.push(path.join(root, "ui-smoke", "main.cjs"));
+  const result = spawnSync(electron, args, {
     cwd: root, env: { ...process.env, GIZMO_UI_SMOKE_PROFILE: profile }, stdio: "inherit", timeout: 45000,
   });
   if (result.error) console.error(result.error.message);

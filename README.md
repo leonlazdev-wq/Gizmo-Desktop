@@ -19,7 +19,7 @@
 ## Quick Start (Linux & Windows)
 
 ### Prerequisites
-- **Node.js 20+**
+- **Node.js 22.22.2+**
 - On **Linux X11**: `xdotool` (for desktop clicks/typing in Skydive)
 - On **Linux GNOME Wayland**: Python 3 + XDG Desktop Portal (built into GNOME; grant Screen Sharing when prompted)
 - On **Windows**: Native Win32 input via `koffi` works out of the box
@@ -34,7 +34,7 @@ npm start
 
 ### Fedora
 
-Install Node.js 20 or newer, Git, Python and the Vulkan build tools, then install the desktop app.
+Install Node.js 22.22.2 or newer, Git, Python and the Vulkan build tools, then install the desktop app.
 
 ```bash
 sudo dnf install -y git nodejs python3 cmake gcc gcc-c++ vulkan-loader-devel glslc
@@ -111,7 +111,7 @@ checkout, clone into a new directory and run the same updater there.
 
 ### Windows
 
-Install Git and Node.js 20 or newer, then run these commands in PowerShell.
+Install Git and Node.js 22.22.2 or newer, then run these commands in PowerShell.
 
 ```powershell
 cd $HOME
@@ -201,7 +201,7 @@ and continuation in a hidden Electron window using temporary data and a
 simulated backend.
 
 GitHub Actions runs unit tests and renderer builds on Ubuntu and Windows with
-Node.js 20 and 22. It also runs the Electron smoke test on Windows with Node.js 22.
+Node.js 22 and 24. It also runs the Electron smoke test on Windows with Node.js 22.
 
 Code Mode streams command output in the tool card. Stopping a turn also stops
 its command process tree. Commands default to 30 seconds and can request up to

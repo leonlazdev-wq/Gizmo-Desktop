@@ -31,8 +31,8 @@ for command in git node npm; do
   fi
 done
 
-if [[ "$(node -p 'Number(process.versions.node.split(".")[0]) >= 20')" != true ]]; then
-  echo "Gizmo Desktop requires Node.js 20 or newer." >&2
+if [[ "$(node -p '(() => { const [major, minor, patch] = process.versions.node.split(".").map(Number); return major > 22 || (major === 22 && (minor > 22 || (minor === 22 && patch >= 2))); })()')" != true ]]; then
+  echo "Gizmo Desktop requires Node.js 22.22.2 or newer." >&2
   exit 1
 fi
 
