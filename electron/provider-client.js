@@ -1291,45 +1291,78 @@ function buildGizmoChatStreamPrompt(messages) {
   return sections.join("\n\n").trim();
 }
 
+class GizmoStreamConnectionError extends Error {
+  constructor(message, retryable, options) {
+    super(message, options);
+    this.retryable = retryable;
+  }
+}
+
 async function readGizmoResponse(resp, onToken, onThought) {
   const ct = resp.headers.get("content-type") || "";
   if (!ct.includes("text/event-stream")) {
-    const data = await resp.json().catch(() => ({}));
+    const data = await resp.json().catch(() => {
+      throw new Error("Gizmo Server returned an invalid response.");
+    });
     if (data?.error) throw new Error(String(data.error));
     if (data?.thought && onThought) onThought(String(data.thought));
     const text = data.reply || data.content || data?.choices?.[0]?.message?.content || "";
+    if (!text) throw new Error("Gizmo Server returned no answer. Try another model or increase the output limit.");
     if (text && onToken) onToken(text);
     return text;
   }
   let full = "";
-  let streamError = "";
   const reader = resp.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split(/\r?\n/);
-    buffer = lines.pop() || "";
-    for (const raw of lines) {
-      const line = raw.trim();
-      if (!line.startsWith("data:")) continue;
-      const payload = line.slice(5).trim();
-      if (!payload || payload === "[DONE]") continue;
+  let completed = false;
+  let observedOutput = false;
+  try {
+    while (!completed) {
+      let chunk;
       try {
-        const json = JSON.parse(payload);
+        chunk = await reader.read();
+      } catch (error) {
+        if (error?.name === "AbortError") throw error;
+        throw new GizmoStreamConnectionError(
+          "Gizmo Server stream was interrupted. Please retry.", !observedOutput, { cause: error },
+        );
+      }
+      const { done, value } = chunk;
+      buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() || "";
+      if (done && buffer) lines.push(buffer);
+      for (const raw of lines) {
+        const line = raw.trim();
+        if (!line.startsWith("data:")) continue;
+        const payload = line.slice(5).trim();
+        if (!payload) continue;
+        if (payload === "[DONE]") {
+          completed = true;
+          break;
+        }
+        let json;
+        try {
+          json = JSON.parse(payload);
+        } catch {
+          throw new Error("Gizmo Server returned an invalid stream event. Please retry.");
+        }
+        if (!json || typeof json !== "object") {
+          throw new Error("Gizmo Server returned an invalid stream event. Please retry.");
+        }
         if (json?.error) {
-          streamError = String(json.error);
-          continue;
+          const message = typeof json.error === "string" ? json.error : json.error.message || "The stream failed.";
+          throw new Error(`Gizmo Server stream error: ${message}`);
         }
         const thought =
           json.thought ??
           json.reasoning ??
           json?.choices?.[0]?.delta?.reasoning_content ??
           "";
-        if (typeof thought === "string" && thought && onThought) {
-          onThought(thought);
+        if (typeof thought === "string" && thought) {
+          observedOutput = true;
+          if (onThought) onThought(thought);
         }
         const tok =
           json.token ??
@@ -1338,18 +1371,26 @@ async function readGizmoResponse(resp, onToken, onThought) {
           json.content ??
           "";
         if (typeof tok === "string" && tok) {
+          observedOutput = true;
           full += tok;
           if (onToken) onToken(tok);
         }
-      } catch {
-        // Ignore non-JSON SSE keepalives or partial chunks
       }
+      if (done) break;
     }
+    if (!completed) {
+      throw new GizmoStreamConnectionError(
+        "Gizmo Server stream ended before completion. Please retry.", !observedOutput,
+      );
+    }
+    if (!full.trim()) {
+      throw new Error("Gizmo Server returned no answer. Try another model or increase the output limit.");
+    }
+    return full;
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
   }
-  if (!full && streamError) {
-    throw new Error(`Gizmo Server stream error: ${streamError}`);
-  }
-  return full;
 }
 
 async function streamGizmoChatStream({ base, settings, gizmoProvider, gizmoModel, messages, effort, profile, onToken, onThought, signal }) {
@@ -1422,7 +1463,7 @@ async function streamGizmoServer({ settings, model, messages, effort, onToken, o
 
   // Admin accounts route strictly through /api/raw/chat (supports local:<gguf>, opencode:<muse>, xkiro:<id>, nvidia:<id>, etc.)
   const images = extractGizmoImages(messages);
-  const resp = await fetch(`${base}/api/raw/chat`, {
+  const options = {
     method: "POST",
     headers: gizmoHeaders(settings, { "X-Gizmo-Client": "gizmo-desktop" }),
     body: JSON.stringify({
@@ -1437,31 +1478,38 @@ async function streamGizmoServer({ settings, model, messages, effort, onToken, o
       stream: true,
     }),
     signal,
-  });
-
-  if (!resp.ok) {
-    const errText = await resp.text().catch(() => "");
-    // If role changed on the server and /api/raw/chat returned admin-only 403 for an allowed cloud provider, fall back cleanly to /api/chat/stream
-    if (resp.status === 403 && !ADMIN_ONLY_GIZMO_PROVIDERS.has(gizmoProvider)) {
-      return streamGizmoChatStream({
-        base,
-        settings,
-        gizmoProvider,
-        gizmoModel,
-        messages,
-        effort,
-        profile,
-        onToken,
-        onThought,
-        signal,
-      });
+  };
+  // The raw endpoint does not execute tools. Retry a lost connection once
+  // before any output is observed, using the same model and request.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let resp;
+    try {
+      resp = await fetch(`${base}/api/raw/chat`, options);
+    } catch (error) {
+      if (attempt === 0 && !signal?.aborted && error instanceof TypeError) continue;
+      throw error;
     }
-    throw new Error(
-      `Gizmo Server error (HTTP ${resp.status}): ${errText.slice(0, 260)}. Check sign-in or select another provider/local model.`,
-    );
-  }
 
-  return readGizmoResponse(resp, onToken, onThought);
+    if (!resp.ok) {
+      const errText = await resp.text().catch(() => "");
+      // The account may have changed roles since the desktop last signed in.
+      if (resp.status === 403 && !ADMIN_ONLY_GIZMO_PROVIDERS.has(gizmoProvider)) {
+        return streamGizmoChatStream({
+          base, settings, gizmoProvider, gizmoModel, messages, effort, profile, onToken, onThought, signal,
+        });
+      }
+      throw new Error(
+        `Gizmo Server error (HTTP ${resp.status}): ${errText.slice(0, 260)}. Check sign-in or select another provider/local model.`,
+      );
+    }
+
+    try {
+      return await readGizmoResponse(resp, onToken, onThought);
+    } catch (error) {
+      if (attempt === 0 && !signal?.aborted && error instanceof GizmoStreamConnectionError && error.retryable) continue;
+      throw error;
+    }
+  }
 }
 
 async function chatCompletion({

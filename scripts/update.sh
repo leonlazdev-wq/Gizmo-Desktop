@@ -12,17 +12,49 @@ for arg in "$@"; do
     --launch)
       LAUNCH=true
       ;;
+    --help|-h)
+      echo "Usage: bash scripts/update.sh [--launch]"
+      exit 0
+      ;;
+    *)
+      echo "Unknown option: $arg" >&2
+      echo "Usage: bash scripts/update.sh [--launch]" >&2
+      exit 2
+      ;;
   esac
 done
 
-echo "==> Updating Gizmo Desktop in $APP_DIR"
-git pull --ff-only origin main
+for command in git node npm; do
+  if ! command -v "$command" >/dev/null 2>&1; then
+    echo "Missing required command: $command" >&2
+    exit 1
+  fi
+done
 
-echo "==> Installing dependencies"
-npm install
+if [[ "$(node -p 'Number(process.versions.node.split(".")[0]) >= 20')" != true ]]; then
+  echo "Gizmo Desktop requires Node.js 20 or newer." >&2
+  exit 1
+fi
+
+if [[ "$(git branch --show-current)" != main ]]; then
+  echo "Update stopped. Check out the main branch before running this updater." >&2
+  exit 1
+fi
+
+echo "==> Updating Gizmo Desktop in $APP_DIR"
+if ! git pull --ff-only origin main; then
+  echo "Update stopped. Your local changes were preserved. Resolve any Git conflicts and retry." >&2
+  exit 1
+fi
+
+echo "==> Installing dependencies from the lockfile"
+npm ci --no-audit --no-fund
 
 echo "==> Ensuring Electron runtime"
 node scripts/ensure-electron.js
+
+echo "==> Running Desktop tests"
+npm test
 
 echo "==> Building renderer"
 npm run build:renderer

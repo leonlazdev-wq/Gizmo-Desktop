@@ -28,9 +28,48 @@
 ```bash
 git clone https://github.com/leonlazdev-wq/Gizmo-Desktop.git
 cd Gizmo-Desktop
-npm install
+npm ci
 npm start
 ```
+
+### Fedora
+
+Install Node.js 20 or newer, Git and Python, then install the desktop app.
+
+```bash
+sudo dnf install -y git nodejs python3
+node --version
+cd "$HOME"
+git clone https://github.com/leonlazdev-wq/Gizmo-Desktop.git
+cd Gizmo-Desktop
+npm ci
+npm run install:shortcut
+npm start
+```
+
+The app launches in the background. Sign in to your Gizmo Server from Settings to use its models.
+On Wayland, allow the desktop sharing prompt when using Skydive.
+If the app fails to start, check `~/.local/state/gizmo-desktop/launch.log` or run
+`npm run start:fg` to see startup output in the terminal.
+
+### Update and launch on Linux
+
+Close Gizmo Desktop first, then run the updater from your cloned directory.
+
+```bash
+cd "$HOME/Gizmo-Desktop" && bash scripts/update.sh --launch
+```
+
+The updater fast-forwards `main`, installs the locked dependencies, runs tests, builds the
+renderer and refreshes the desktop shortcut. It stops before launching if a step fails.
+Local changes are preserved if Git cannot fast-forward. If you have an older modified
+checkout, clone into a new directory and run the same updater there.
+
+### Interrupted streams
+
+Desktop retries a lost raw-chat connection once when no output has arrived. An interrupted
+response after output is shown as a failure so an incomplete tool call is never executed.
+If interruptions continue, check the selected model and the Gizmo Server logs.
 
 ### Build installers
 ```bash
