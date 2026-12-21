@@ -26,6 +26,8 @@ function fixture() {
   fs.writeFileSync(path.join(bin, "npm"),
     '#!/usr/bin/env bash\necho "npm $*" >> "$CALL_LOG"\n' +
     'if [[ "$1" == test && "${FAIL_TESTS:-}" == 1 ]]; then exit 1; fi\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, "node"),
+    `#!/usr/bin/env bash\nexec ${JSON.stringify(process.execPath)} "$@"\n`, { mode: 0o755 });
   const git = (cwd, ...args) => execFileSync("git", args, { cwd, stdio: "pipe" });
   git(origin, "init", "--initial-branch=main");
   git(origin, "add", ".");
