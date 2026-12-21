@@ -15,9 +15,10 @@ const btnApprove = document.getElementById("btn-approve");
 const btnDeny = document.getElementById("btn-deny");
 
 let executionMode = "act";
-let micEnabled = true;
+let micEnabled = false;
 let isWorking = false;
-let recognition = null;
+let voiceSession = null;
+let micGeneration = 0;
 let audioCtx = null;
 let mediaStream = null;
 let rafId = null;
@@ -51,8 +52,14 @@ function setWaveLevel(level) {
 
 async function startMicVisualizer() {
   if (!navigator.mediaDevices?.getUserMedia || mediaStream) return;
+  const generation = ++micGeneration;
   try {
-    mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    if (generation !== micGeneration || !micEnabled) {
+      stream.getTracks().forEach((track) => track.stop());
+      return;
+    }
+    mediaStream = stream;
     audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     const src = audioCtx.createMediaStreamSource(mediaStream);
     const analyser = audioCtx.createAnalyser();
@@ -71,11 +78,12 @@ async function startMicVisualizer() {
     };
     tick();
   } catch {
-    setWaveLevel(0);
+    stopMicVisualizer();
   }
 }
 
 function stopMicVisualizer() {
+  micGeneration++;
   if (rafId) cancelAnimationFrame(rafId);
   rafId = null;
   if (audioCtx) {
@@ -96,110 +104,75 @@ function stripWakePrefix(raw) {
     .trim();
 }
 
-function submitGoal(rawText) {
+async function submitGoal(rawText) {
   const cleaned = stripWakePrefix(rawText) || String(rawText || "").trim();
   if (!cleaned) return;
+  if (isWorking) {
+    setStatus("A task is running. Stop it before starting another.", "working");
+    return;
+  }
   cmdInput.value = "";
   isWorking = true;
   updateOrbState();
-  setStatus(`Running: ${cleaned}`, "working");
-  window.skydiveHud?.run({ goal: cleaned, executionMode });
+  setStatus(`Starting: ${cleaned}`, "working");
+  try {
+    const result = await window.skydiveHud?.run({ goal: cleaned, executionMode });
+    if (!result?.ok) throw new Error(result?.error || "Could not start Skydive.");
+  } catch (error) {
+    isWorking = false;
+    updateOrbState();
+    setStatus(error.message || "Could not start Skydive.", "error");
+  }
 }
 
 function startSpeechRecognition() {
-  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SpeechRec) {
-    setStatus("Voice API unavailable — type any Skydive command above", "muted");
-    micEnabled = false;
-    updateOrbState();
-    return;
+  if (!voiceSession) {
+    voiceSession = new window.GizmoVoiceSession({
+      onState: (state) => {
+        micEnabled = state.active;
+        updateOrbState();
+        if (state.listening) startMicVisualizer();
+        else stopMicVisualizer();
+        if (state.phase === "error") setStatus(state.error, "error");
+        else if (!isWorking && state.phase === "starting") setStatus("Starting microphone...", "listening");
+        else if (!isWorking && state.phase === "retrying") setStatus(state.error || "Reconnecting microphone...", "muted");
+        else if (!isWorking && state.listening) setStatus("Listening — speak a command or type above", "listening");
+        else if (!isWorking && state.phase === "idle") setStatus("Mic muted — type a command or click mic", "muted");
+      },
+      onResult: (event) => {
+        let interim = "";
+        let finalText = "";
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const piece = event.results[i][0]?.transcript || "";
+          if (event.results[i].isFinal) finalText += piece;
+          else interim += piece;
+        }
+        if (interim.trim() && !isWorking) setStatus(`Hearing: "${interim.trim()}"`, "listening");
+        if (!finalText.trim()) return;
+        const spoken = finalText.trim();
+        if (/^(?:stop|cancel|abort|never\s*mind)$/i.test(spoken)) {
+          window.skydiveHud?.stop();
+        } else if (/^clear(?:\s+(?:screen|drawings|annotations))?$/i.test(spoken)) {
+          window.skydiveHud?.clearDrawings();
+          setStatus("Cleared screen drawings", "listening");
+        } else {
+          submitGoal(spoken);
+        }
+      },
+    });
   }
-  if (recognition) return;
-
-  const rec = new SpeechRec();
-  rec.continuous = true;
-  rec.interimResults = true;
-  rec.lang = navigator.language || "en-US";
-
-  rec.onresult = (event) => {
-    if (!micEnabled) return;
-    let interim = "";
-    let finalText = "";
-    for (let i = event.resultIndex; i < event.results.length; i++) {
-      const piece = event.results[i][0]?.transcript || "";
-      if (event.results[i].isFinal) finalText += piece;
-      else interim += piece;
-    }
-    if (interim.trim()) {
-      setStatus(`Hearing: "${interim.trim()}"`, "listening");
-    }
-    if (finalText.trim()) {
-      const spoken = finalText.trim();
-      if (/^(?:stop|cancel|abort|never\s*mind)$/i.test(spoken)) {
-        window.skydiveHud?.stop();
-        return;
-      }
-      if (/^clear(?:\s+(?:screen|drawings|annotations))?$/i.test(spoken)) {
-        window.skydiveHud?.clearDrawings();
-        setStatus("Cleared screen drawings", "listening");
-        return;
-      }
-      submitGoal(spoken);
-    }
-  };
-
-  rec.onerror = (err) => {
-    if (err?.error === "not-allowed" || err?.error === "service-not-allowed") {
-      micEnabled = false;
-      updateOrbState();
-      setStatus("Microphone blocked — type your command above", "error");
-    }
-  };
-
-  rec.onend = () => {
-    recognition = null;
-    if (micEnabled) {
-      setTimeout(() => {
-        if (micEnabled) startSpeechRecognition();
-      }, 320);
-    }
-  };
-
-  recognition = rec;
-  try {
-    rec.start();
-    startMicVisualizer();
-    if (!isWorking) {
-      setStatus('Listening — say e.g. "Minimize Codeium" or "Draw an arrow..."', "listening");
-    }
-  } catch {
-    recognition = null;
-  }
+  voiceSession.start();
 }
 
 function stopSpeechRecognition() {
-  if (recognition) {
-    const r = recognition;
-    recognition = null;
-    try {
-      r.onend = null;
-      r.stop();
-    } catch {
-      // Ignore
-    }
-  }
+  voiceSession?.stop();
+  micEnabled = false;
   stopMicVisualizer();
 }
 
 btnMic.addEventListener("click", () => {
-  micEnabled = !micEnabled;
-  updateOrbState();
-  if (micEnabled) {
-    startSpeechRecognition();
-  } else {
-    stopSpeechRecognition();
-    setStatus("Mic muted — type a command or click mic to speak", "muted");
-  }
+  if (voiceSession?.active) stopSpeechRecognition();
+  else startSpeechRecognition();
 });
 
 modeButtons.forEach((btn) => {
@@ -307,16 +280,14 @@ if (window.skydiveHud) {
       executionMode = state.mode;
       modeButtons.forEach((b) => b.classList.toggle("active", b.dataset.mode === executionMode));
     }
-    if (state?.startListening && !micEnabled) {
-      micEnabled = true;
-      updateOrbState();
-      startSpeechRecognition();
-    }
+    if (state?.startListening === true) startSpeechRecognition();
+    else if (state?.startListening === false) stopSpeechRecognition();
     if (state?.focusInput) {
       cmdInput.focus();
     }
   });
 }
 
+window.addEventListener("beforeunload", stopSpeechRecognition);
 updateOrbState();
-startSpeechRecognition();
+setStatus("Ready — type a command or start the microphone", "muted");

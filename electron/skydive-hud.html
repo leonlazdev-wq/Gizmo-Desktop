@@ -23,7 +23,7 @@
           <span></span><span></span><span></span>
         </div>
 
-        <button id="btn-mic" type="button" class="voice-orb listening" title="Toggle live voice listening">
+        <button id="btn-mic" type="button" class="voice-orb muted" title="Toggle live voice listening">
           <span class="orb-ring"></span>
           <span class="orb-core">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -76,10 +76,11 @@
 
       <div class="status-row">
         <span id="status-dot" class="status-dot listening"></span>
-        <span id="status-text" class="status-text">Listening — speak a command or type above</span>
+        <span id="status-text" class="status-text">Ready — type a command or start the microphone</span>
         <span id="model-tag" class="model-tag">Gizmo Skydive</span>
       </div>
     </div>
+    <script src="./skydive/voice-session.js"></script>
     <script src="./skydive-hud.js"></script>
   </body>
 </html>

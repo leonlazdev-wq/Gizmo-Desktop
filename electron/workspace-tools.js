@@ -1,7 +1,8 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { randomUUID } = require("node:crypto");
-const { execFile, spawn } = require("node:child_process");
+const { execFile } = require("node:child_process");
+const { runCommand } = require("./command-runner");
 const { buildSimpleDiff } = require("./gizmo-tools");
 const { inspectUnifiedPatch, applyUnifiedPatch } = require("./unified-patch");
 
@@ -1207,57 +1208,6 @@ function fileOutline(workspaceRoot, relPath, maxSymbols = 250) {
   };
 }
 
-function runCommand(workspaceRoot, command, timeoutMs = 30000) {
-  const cwd = workspaceRoot ? path.resolve(workspaceRoot) : process.cwd();
-  const isWin = process.platform === "win32";
-  const shell = isWin ? process.env.COMSPEC || "cmd.exe" : "/bin/bash";
-  const args = isWin ? ["/d", "/s", "/c", command] : ["-lc", command];
-
-  return new Promise((resolve) => {
-    const child = spawn(shell, args, {
-      cwd,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "" },
-    });
-    let stdout = "";
-    let stderr = "";
-    let killed = false;
-    const timer = setTimeout(() => {
-      killed = true;
-      try {
-        child.kill("SIGTERM");
-      } catch {
-        // Ignore
-      }
-    }, Math.min(120000, Math.max(1000, Number(timeoutMs) || 30000)));
-
-    child.stdout.on("data", (d) => {
-      if (stdout.length < 32000) stdout += d.toString("utf8");
-    });
-    child.stderr.on("data", (d) => {
-      if (stderr.length < 16000) stderr += d.toString("utf8");
-    });
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      resolve({
-        ok: code === 0 && !killed,
-        exitCode: code,
-        timedOut: killed,
-        stdout: stdout.trim(),
-        stderr: stderr.trim(),
-      });
-    });
-    child.on("error", (err) => {
-      clearTimeout(timer);
-      resolve({
-        ok: false,
-        exitCode: -1,
-        stdout,
-        stderr: err.message,
-      });
-    });
-  });
-}
-
 function runGit(cwd, args, timeout = 5000, maxBuffer = 2 * 1024 * 1024) {
   return new Promise((resolve) => {
     execFile(
@@ -1587,7 +1537,7 @@ const WORKSPACE_TOOL_SPECS = [
     whenToUse: "Use for builds, tests, lint checks, syntax checks, or inspecting runtime output.",
     parameters: {
       command: { type: "string", required: true, description: "Shell command to run." },
-      timeout_ms: { type: "number", required: false, description: "Timeout in milliseconds (1000-120000, default 30000)." },
+      timeout_ms: { type: "number", required: false, description: "Timeout in milliseconds (1000-600000, default 30000)." },
     },
   },
   {
@@ -1645,7 +1595,7 @@ const CODE_TOOL_DEFINITIONS = WORKSPACE_TOOL_SPECS.map((spec) => {
   };
 });
 
-async function executeWorkspaceTool(name, params, workspaceRoot) {
+async function executeWorkspaceTool(name, params, workspaceRoot, commandOptions = {}) {
   const args = params && typeof params === "object" ? params : {};
   switch (name) {
     case "list_files":
@@ -1708,7 +1658,7 @@ async function executeWorkspaceTool(name, params, workspaceRoot) {
     case "revert_file":
       return { ok: true, result: revertFile(workspaceRoot, args.path) };
     case "run_command": {
-      const res = await runCommand(workspaceRoot, args.command, args.timeout_ms);
+      const res = await runCommand(workspaceRoot, args.command, args.timeout_ms, commandOptions);
       return { ok: res.ok, result: res };
     }
     case "git_status":

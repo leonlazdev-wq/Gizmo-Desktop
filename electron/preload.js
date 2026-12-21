@@ -75,6 +75,7 @@ contextBridge.exposeInMainWorld("gizmo", {
 
   // Skydive ("Hey Gizmo")
   skydiveCapabilities: () => ipcRenderer.invoke("skydive:capabilities"),
+  skydiveStartupStatus: () => ipcRenderer.invoke("skydive:startupStatus"),
   skydiveScreenshot: () => ipcRenderer.invoke("skydive:screenshot"),
   skydiveStart: (payload) => ipcRenderer.invoke("skydive:start", payload),
   skydiveStop: () => ipcRenderer.invoke("skydive:stop"),

@@ -55,6 +55,22 @@ On Wayland, allow the desktop sharing prompt when using Skydive.
 If the app fails to start, check `~/.local/state/gizmo-desktop/launch.log` or run
 `npm run start:fg` to see startup output in the terminal.
 
+### Start Skydive
+
+- Open **Skydive** in the sidebar and select **Open command bar** to type a task.
+- With Gizmo Desktop running, press **Ctrl+Shift+G** to open or focus the command bar and start voice input.
+  On macOS, use the configured Command shortcut. The tray menu also opens it.
+- In the Skydive panel, the microphone button listens for the configured wake
+  phrase while it is on. The command bar accepts direct spoken commands.
+- Use the command bar's microphone button to mute or retry voice input. Typing
+  remains available if speech recognition or microphone permission is unavailable.
+- Use **Settings → Skydive & Voice** to change the shortcut. If registration
+  fails, the Skydive panel shows the error and any previous shortcut still active.
+
+On Fedora GNOME Wayland, allow the desktop's shortcut prompt when it appears.
+Install the application launcher with `npm run install:shortcut` if needed.
+Shortcut availability depends on your desktop and its portal support.
+
 ### Recover a selected Home PC model
 
 If Gizmo reports that the selected local model is no longer loaded, use
@@ -169,6 +185,10 @@ simulated backend.
 
 GitHub Actions runs unit tests and renderer builds on Ubuntu and Windows with
 Node.js 20 and 22. It also runs the Electron smoke test on Windows with Node.js 22.
+
+Code Mode streams command output in the tool card. Stopping a turn also stops
+its command process tree. Commands default to 30 seconds and can request up to
+10 minutes for longer builds or tests.
 
 Code Mode can apply a standard unified diff across text files with `apply_patch`.
 Git must be installed. The tool shows a diff and offers per-file undo. Snippet

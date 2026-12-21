@@ -207,6 +207,7 @@ class SkydiveEngine {
     this.running = false;
     this.sendOverlay({ type: "clear_pointer" });
     if (!this.isHudOpen()) {
+      this.sendOverlay({ type: "edge_glow", active: false });
       this.restoreHost();
     }
     this.emitEvent({ type: "status", running: false, message: reason });
@@ -287,10 +288,9 @@ class SkydiveEngine {
     return items;
   }
 
-  async run({ goal, settings, executionMode, provider, model, typingSpeed }) {
-    if (this.running) {
-      this.stop("Replaced by new Skydive task");
-    }
+  async run({ goal, settings = {}, executionMode, provider, model, typingSpeed }) {
+    if (this.running) return { ok: false, error: "A Skydive task is already running." };
+    if (!String(goal || "").trim()) return { ok: false, error: "Enter a Skydive command first." };
     this.running = true;
     const ctrl = new AbortController();
     this._abortController = ctrl;
@@ -305,32 +305,30 @@ class SkydiveEngine {
     const activeProvider = provider || settings.activeProvider;
     const chosenModel = settings.skydive?.visionModel || model || settings.activeModel;
 
-    if (showOverlay) {
-      this.sendOverlay({ type: "edge_glow", active: true });
-    }
-
-    this.emitEvent({
-      type: "started",
-      goal,
-      executionMode: mode,
-      provider: activeProvider,
-      model: chosenModel,
-      capabilities: this.driver.getCapabilities(),
-    });
-
-    if (autoMinimize) {
-      this.minimizeHost();
-      await new Promise((r) => setTimeout(r, 260));
-    }
-
-    const history = [];
-
     try {
+      if (showOverlay) {
+        this.sendOverlay({ type: "edge_glow", active: true });
+      }
+
+      this.emitEvent({
+        type: "started", goal, executionMode: mode, provider: activeProvider,
+        model: chosenModel, capabilities: this.driver.getCapabilities(),
+      });
+
+      if (autoMinimize) {
+        this.minimizeHost();
+        await new Promise((r) => setTimeout(r, 260));
+      }
+
+      const history = [];
+      let finished = false;
+
       for (let i = 1; i <= maxSteps; i++) {
         if (ctrl.signal.aborted) break;
 
         this.emitEvent({ type: "phase", step: i, phase: "capturing", message: "Looking at your screen..." });
         const shot = await this.driver.captureScreen(ctrl.signal);
+        if (ctrl.signal.aborted) break;
         this.emitEvent({
           type: "screenshot",
           step: i,
@@ -375,6 +373,7 @@ class SkydiveEngine {
           signal: ctrl.signal,
         });
 
+        if (ctrl.signal.aborted) break;
         const step = parseSkydiveAction(raw);
         this.emitEvent({ type: "action_planned", stepIndex: i, step });
 
@@ -395,6 +394,7 @@ class SkydiveEngine {
         }
 
         if (step.action === "finish") {
+          finished = true;
           this.emitEvent({
             type: "completed",
             summary: step.text || step.caption || "Skydive task finished.",
@@ -411,6 +411,7 @@ class SkydiveEngine {
         }
 
         if (mode === "guide" || mode === "draw") {
+          finished = true;
           if (showOverlay && !DRAW_ONLY_ACTIONS.has(step.action)) {
             this.sendOverlay({
               type: "mark",
@@ -438,7 +439,9 @@ class SkydiveEngine {
 
         if (this._needsApproval(step, approvalPolicy)) {
           const allowed = await this._waitForApproval(step, i);
-          if (!allowed || ctrl.signal.aborted) {
+          if (ctrl.signal.aborted) break;
+          if (!allowed) {
+            finished = true;
             this.emitEvent({ type: "action_denied", stepIndex: i, step });
             this.emitEvent({ type: "completed", summary: "Stopped: action was not approved.", steps: i });
             break;
@@ -449,6 +452,7 @@ class SkydiveEngine {
           }
         }
 
+        if (ctrl.signal.aborted) break;
         let outcome = "ok";
         try {
           switch (step.action) {
@@ -538,25 +542,31 @@ class SkydiveEngine {
           outcome = `Failed: ${err.message}`;
         }
 
+        if (ctrl.signal.aborted) break;
         history.push({ step: i, action: step.action, caption: step.caption, outcome });
         this.emitEvent({ type: "action_done", stepIndex: i, step, outcome });
         await new Promise((r) => setTimeout(r, 380));
+      }
+      if (!finished && !ctrl.signal.aborted) {
+        this.emitEvent({ type: "completed", summary: "Skydive reached its step limit. Review the progress before continuing.",
+          steps: history.length });
       }
     } catch (err) {
       if (!ctrl.signal.aborted) {
         this.emitEvent({ type: "error", error: err.message });
       }
     } finally {
-      this.running = false;
-      this._abortController = null;
-      this.sendOverlay({ type: "clear_pointer" });
-      if (!this.isHudOpen()) {
-        this.sendOverlay({ type: "edge_glow", active: false });
-        if (autoMinimize) {
-          this.restoreHost();
+      // A stopped task can settle after a newer task has started.
+      if (this._abortController === ctrl) {
+        this.running = false;
+        this._abortController = null;
+        this.sendOverlay({ type: "clear_pointer" });
+        if (!this.isHudOpen()) {
+          this.sendOverlay({ type: "edge_glow", active: false });
+          if (autoMinimize) this.restoreHost();
         }
+        this.emitEvent({ type: "status", running: false });
       }
-      this.emitEvent({ type: "status", running: false });
     }
   }
 }

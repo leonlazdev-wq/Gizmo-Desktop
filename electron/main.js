@@ -37,6 +37,7 @@ const {
 } = require("./provider-client");
 const { DesktopDriver } = require("./skydive/desktop-driver");
 const { SkydiveEngine } = require("./skydive/engine");
+const { createHotkeyManager } = require("./skydive/hotkey-manager");
 
 const APP_ICON_PATH = path.join(__dirname, "..", "assets", "icon.png");
 const TRAY_ICON_PATH = path.join(__dirname, "..", "assets", "tray-icon.png");
@@ -53,6 +54,9 @@ let desktopDriver = null;
 // Single-instance lock + quiet Linux Wayland GPU logging
 if (process.platform === "linux") {
   app.commandLine.appendSwitch("log-level", "3");
+  if (process.env.XDG_SESSION_TYPE === "wayland" || process.env.WAYLAND_DISPLAY) {
+    app.commandLine.appendSwitch("enable-features", "GlobalShortcutsPortal");
+  }
 }
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
@@ -154,6 +158,7 @@ function createSkydiveHudWindow() {
   skydiveHudWindow.loadFile(path.join(__dirname, "skydive-hud.html"));
   skydiveHudWindow.on("closed", () => {
     skydiveHudWindow = null;
+    mainWindow?.webContents.send("skydive:wake", { open: false, source: "closed" });
     sendOverlayCommand({ type: "edge_glow", active: false });
   });
   return skydiveHudWindow;
@@ -165,7 +170,8 @@ function isSkydiveHudVisible() {
   );
 }
 
-function openSkydiveHud({ minimizeMain = true, mode = "act", startListening = true, focusInput = false } = {}) {
+function openSkydiveHud({ minimizeMain = true, mode, startListening = true, focusInput = false, source = "app" } = {}) {
+  const selectedMode = mode || loadSettings().skydive?.executionMode || "act";
   const hud = createSkydiveHudWindow();
   sendOverlayCommand({ type: "edge_glow", active: true });
   if (minimizeMain && mainWindow && !mainWindow.isDestroyed() && !mainWindow.isMinimized()) {
@@ -177,9 +183,10 @@ function openSkydiveHud({ minimizeMain = true, mode = "act", startListening = tr
   }
   hud.show();
   hud.focus();
+  mainWindow?.webContents.send("skydive:wake", { source, open: true });
   const sendState = () => {
     if (hud && !hud.isDestroyed()) {
-      hud.webContents.send("skydive:hudState", { mode, startListening, focusInput });
+      hud.webContents.send("skydive:hudState", { mode: selectedMode, startListening, focusInput });
     }
   };
   if (hud.webContents.isLoading()) {
@@ -231,21 +238,12 @@ function sendOverlayCommand(cmd) {
   }
 }
 
+const skydiveHotkeys = createHotkeyManager(globalShortcut, () => {
+  openSkydiveHud({ minimizeMain: true, startListening: true, focusInput: true, source: "hotkey" });
+});
+
 function registerHotkeys(settings) {
-  globalShortcut.unregisterAll();
-  const accel = settings?.skydive?.hotkey || "CommandOrControl+Shift+G";
-  try {
-    globalShortcut.register(accel, () => {
-      if (isSkydiveHudVisible()) {
-        closeSkydiveHud({ restoreMain: true });
-      } else {
-        openSkydiveHud({ minimizeMain: true, startListening: true, focusInput: true });
-        mainWindow?.webContents.send("skydive:wake", { source: "hotkey" });
-      }
-    });
-  } catch {
-    // Ignore hotkey collision
-  }
+  return skydiveHotkeys.configure(settings?.skydive?.hotkey);
 }
 
 function createMainWindow() {
@@ -316,8 +314,7 @@ function createTray() {
       {
         label: 'Launch "Hey Gizmo" Skydive Overlay',
         click: () => {
-          openSkydiveHud({ minimizeMain: true, startListening: true, focusInput: true });
-          mainWindow?.webContents.send("skydive:wake", { source: "tray" });
+          openSkydiveHud({ minimizeMain: true, startListening: true, focusInput: true, source: "tray" });
         },
       },
       { type: "separator" },
@@ -409,7 +406,7 @@ app.on("second-instance", (_evt, argv) => {
 });
 
 app.on("will-quit", () => {
-  globalShortcut.unregisterAll();
+  skydiveHotkeys.close();
   skydiveEngine?.stop("App closing");
 });
 
@@ -422,7 +419,7 @@ app.on("window-all-closed", () => {
 ipcMain.handle("settings:get", () => loadPublicSettings());
 ipcMain.handle("settings:save", (_evt, patch) => {
   const updated = saveSettings(patch || {});
-  if (patch?.skydive?.hotkey) registerHotkeys(updated);
+  if (patch?.skydive && Object.hasOwn(patch.skydive, "hotkey")) registerHotkeys(updated);
   return loadPublicSettings();
 });
 ipcMain.handle("sessions:get", () => loadSessions());
@@ -518,18 +515,31 @@ ipcMain.handle("gizmo:loadLocalModel", async (_evt, model) => {
 
 // ── IPC: Chat / Code Mode / Work Mode Agent ──────────────────────────────────
 
+function startSkydiveTask(payload = {}, { openHud = false } = {}) {
+  const settings = loadSettings();
+  if (!String(payload.goal || "").trim()) return { ok: false, error: "Enter a Skydive command first." };
+  if (skydiveEngine.running) return { ok: false, error: "A Skydive task is already running." };
+  if (openHud) {
+    const mode = payload.executionMode || settings.skydive?.executionMode || "act";
+    openSkydiveHud({
+      minimizeMain: settings.skydive?.autoMinimize !== false && mode === "act",
+      mode, startListening: false, focusInput: false,
+    });
+  }
+  skydiveEngine.run({ ...payload, settings }).catch((error) => {
+    console.error("Skydive could not start:", error.message);
+  });
+  return { ok: true };
+}
+
 function buildSkydiveHandlers(settings, { provider, model } = {}) {
   return {
     run: ({ goal, executionMode, typingSpeed }) => {
-      skydiveEngine.run({
-        goal,
-        settings,
-        executionMode,
-        provider: provider || settings.activeProvider,
-        model: model || settings.activeModel,
-        typingSpeed,
-      });
-      return { started: true, goal };
+      const result = startSkydiveTask({
+        goal, executionMode, typingSpeed,
+        provider: provider || settings.activeProvider, model: model || settings.activeModel,
+      }, { openHud: true });
+      return { ...result, started: result.ok, goal };
     },
     screenshot: async () => desktopDriver.captureScreen(),
   };
@@ -896,6 +906,7 @@ ipcMain.handle("gizmoAgent:stop", async () => {
 // ── IPC: Skydive ("Hey Gizmo") Desktop Control ───────────────────────────────
 
 ipcMain.handle("skydive:capabilities", () => desktopDriver.getCapabilities());
+ipcMain.handle("skydive:startupStatus", () => skydiveHotkeys.status());
 
 ipcMain.handle("skydive:screenshot", async () => {
   try {
@@ -919,17 +930,8 @@ ipcMain.handle("skydive:draw", (_evt, { items } = {}) => {
   return { ok: true };
 });
 
-ipcMain.handle("skydive:run", async (_evt, { goal, executionMode, provider, model, typingSpeed } = {}) => {
-  const settings = loadSettings();
-  skydiveEngine.run({ goal, settings, executionMode, provider, model, typingSpeed });
-  return { ok: true };
-});
-
-ipcMain.handle("skydive:start", async (_evt, { goal, executionMode, provider, model, typingSpeed }) => {
-  const settings = loadSettings();
-  skydiveEngine.run({ goal, settings, executionMode, provider, model, typingSpeed });
-  return { ok: true };
-});
+ipcMain.handle("skydive:run", async (_evt, payload = {}) => startSkydiveTask(payload));
+ipcMain.handle("skydive:start", async (_evt, payload = {}) => startSkydiveTask(payload, { openHud: true }));
 
 ipcMain.handle("skydive:stop", () => {
   skydiveEngine.stop("Stopped by user");

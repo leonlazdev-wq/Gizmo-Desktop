@@ -79,11 +79,56 @@ app.whenReady().then(async () => {
   await until("document.body.innerText.includes('Model loaded. Continue when ready.')");
   await clickButton("Continue work");
   await until("document.body.innerText.includes('Recovered model successfully.')");
+  const hud = new BrowserWindow({
+    show: false, webPreferences: {
+      preload: path.join(__dirname, "skydive-hud-preload.cjs"), contextIsolation: false, nodeIntegration: false, backgroundThrottling: false,
+    },
+  });
+  const hudJs = async (code) => {
+    try { return await hud.webContents.executeJavaScript(code); }
+    catch (error) { throw new Error("HUD script failed: " + code + " " + error.message); }
+  };
+  async function hudUntil(code) {
+    for (let i = 0; i < 80; i++) {
+      if (await hudJs(code)) return;
+      await delay(100);
+    }
+    const details = await hudJs("JSON.stringify({status:document.getElementById('status-text')?.textContent," +
+      "voice:typeof window.GizmoVoiceSession,bridge:typeof window.skydiveHud,sessions:window.__speechSessions?.length})");
+    throw new Error("Timed out waiting for HUD " + code + " " + details);
+  }
+  await hud.loadFile(path.join(__dirname, "..", "electron", "skydive-hud.html"));
+  await hudUntil("document.getElementById('status-text').textContent.includes('Ready')");
+  // Create the speech mock in the page world, as the real Web Speech API lives there.
+  await hudJs(`window.__speechSessions = []; window.__skydiveGoals = [];
+    Object.defineProperty(window, 'SpeechRecognition', { configurable: true, value: class {
+      constructor() { window.__speechSessions.push(this); }
+      start() { this.started = true; queueMicrotask(() => this.onstart?.()); }
+      abort() {}
+    } });
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: undefined });
+    window.addEventListener('fixture-goal', e => window.__skydiveGoals.push(e.detail));`);
+  await hudJs("window.dispatchEvent(new CustomEvent('fixture-hud-state', {detail:{startListening:true}}))");
+  await hudUntil("document.getElementById('status-text').textContent.includes('Listening')");
+  await hudJs("window.dispatchEvent(new CustomEvent('fixture-hud-state', {detail:{startListening:true}}))");
+  await hudUntil("window.__speechSessions.length === 1");
+  await hudJs("window.__speechSessions[0].onerror({error:'not-allowed'})");
+  await hudUntil("document.getElementById('status-text').textContent.includes('permission was denied')");
+  await hudJs("document.getElementById('cmd-input').value = 'Show the current time'; " +
+    "document.getElementById('cmd-form').requestSubmit()");
+  await hudUntil("window.__skydiveGoals.length === 1 && window.__skydiveGoals[0].goal === 'Show the current time'");
+  hud.close();
+  await js("(() => { const el = document.querySelector('textarea'); " +
+    "Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, 'Run check'); " +
+    "el.dispatchEvent(new Event('input', { bubbles: true })); })()");
+  await clickButton("Send");
+  await until("document.body.innerText.includes('Running check...')");
+  await until("document.body.innerText.includes('Command completed.')");
   if (process.env.GIZMO_UI_SMOKE_SCREENSHOT) {
     const image = await win.webContents.capturePage();
     fs.writeFileSync(process.env.GIZMO_UI_SMOKE_SCREENSHOT, image.toPNG());
   }
-  console.log("UI smoke passed: settings, skills, streaming, continuation, model recovery and patch undo.");
+  console.log("UI smoke passed: settings, skills, streaming, continuation, model recovery, Skydive startup and patch undo.");
   app.exit(0);
 }).catch((error) => {
   console.error(error);

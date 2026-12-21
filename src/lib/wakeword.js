@@ -25,19 +25,47 @@ export function parseWakeCommand(transcript, wakeWord = "hey gizmo") {
   return { matched: false, command: "" };
 }
 
+// The HUD uses the same restart and permission handling.
+import "../../electron/skydive/voice-session.js";
+
 export class VoiceWakeController {
-  constructor({ wakeWord = "hey gizmo", onTranscript, onCommand, onLevel, onState }) {
-    this.wakeWord = wakeWord;
-    this.onTranscript = onTranscript || (() => {});
-    this.onCommand = onCommand || (() => {});
-    this.onLevel = onLevel || (() => {});
-    this.onState = onState || (() => {});
-    this.recognition = null;
+  constructor({ wakeWord = "hey gizmo", onTranscript = () => {}, onCommand = () => {},
+    onLevel = () => {}, onState = () => {} } = {}) {
+    Object.assign(this, { wakeWord, onTranscript, onCommand, onLevel, onState });
     this.running = false;
     this.requireWakeWord = true;
+    this.wakeRequired = true;
     this._stream = null;
     this._audioCtx = null;
     this._raf = null;
+    this._meterGeneration = 0;
+    this.session = new globalThis.GizmoVoiceSession({
+      onState: (state) => {
+        this.running = state.active;
+        if (state.listening) this._startMeter();
+        else this._stopMeter();
+        this.onState({ ...state, awake: state.listening && !this.requireWakeWord });
+      },
+      onResult: (event) => {
+        let interim = "";
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const result = event.results[i];
+          const text = result[0]?.transcript || "";
+          if (!result.isFinal) { interim += text; continue; }
+          this.onTranscript(text, true);
+          const parsed = this.requireWakeWord ? parseWakeCommand(text, this.wakeWord) :
+            { matched: true, command: text.trim() };
+          if (parsed.matched && parsed.command) {
+            this.requireWakeWord = this.wakeRequired;
+            this.onCommand(parsed.command);
+          } else if (parsed.matched) {
+            this.requireWakeWord = false;
+            this.onState({ phase: "listening", active: true, listening: true, awake: true, error: "" });
+          }
+        }
+        if (interim) this.onTranscript(interim, false);
+      },
+    });
   }
 
   static isSupported() {
@@ -45,133 +73,50 @@ export class VoiceWakeController {
   }
 
   async _startMeter() {
+    if (this._stream || !navigator.mediaDevices?.getUserMedia) return;
+    const generation = ++this._meterGeneration;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!this.running || generation !== this._meterGeneration) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
       this._stream = stream;
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       const ctx = new AudioCtx();
       this._audioCtx = ctx;
-      const source = ctx.createMediaStreamSource(stream);
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 128;
-      source.connect(analyser);
+      ctx.createMediaStreamSource(stream).connect(analyser);
       const data = new Uint8Array(analyser.frequencyBinCount);
       const tick = () => {
         if (!this.running) return;
         analyser.getByteFrequencyData(data);
-        let sum = 0;
-        for (let i = 0; i < data.length; i++) sum += data[i];
-        const avg = sum / Math.max(1, data.length) / 255;
-        this.onLevel(Math.min(1, avg * 2.4));
+        this.onLevel(Math.min(1, data.reduce((sum, value) => sum + value, 0) / data.length / 255 * 2.4));
         this._raf = requestAnimationFrame(tick);
       };
       this._raf = requestAnimationFrame(tick);
-    } catch {
-      // Meter is optional; speech recognition may still work
-    }
+    } catch { /* The microphone meter is optional. */ }
   }
 
   _stopMeter() {
+    this._meterGeneration++;
     if (this._raf) cancelAnimationFrame(this._raf);
     this._raf = null;
-    if (this._stream) {
-      this._stream.getTracks().forEach((t) => t.stop());
-      this._stream = null;
-    }
-    if (this._audioCtx) {
-      this._audioCtx.close().catch(() => {});
-      this._audioCtx = null;
-    }
+    this._stream?.getTracks().forEach((track) => track.stop());
+    this._stream = null;
+    this._audioCtx?.close().catch(() => {});
+    this._audioCtx = null;
     this.onLevel(0);
   }
 
   start({ requireWakeWord = true } = {}) {
-    if (this.running) return true;
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) {
-      this.onState({
-        listening: false,
-        error: "Browser speech recognition is unavailable in this build. Use text input or configure Local Whisper in Settings.",
-      });
-      return false;
-    }
-
-    this.requireWakeWord = requireWakeWord;
-    this.running = true;
-    const rec = new SR();
-    rec.continuous = true;
-    rec.interimResults = true;
-    rec.lang = navigator.language || "en-US";
-
-    rec.onresult = (event) => {
-      let interim = "";
-      for (let i = event.resultIndex; i < event.results.length; i++) {
-        const res = event.results[i];
-        const text = res[0]?.transcript || "";
-        if (res.isFinal) {
-          this.onTranscript(text, true);
-          if (!this.requireWakeWord) {
-            const clean = text.trim();
-            if (clean) this.onCommand(clean);
-          } else {
-            const parsed = parseWakeCommand(text, this.wakeWord);
-            if (parsed.matched && parsed.command) {
-              this.onCommand(parsed.command);
-            } else if (parsed.matched) {
-              // User just said "Hey Gizmo" — switch to capturing the next phrase directly
-              this.requireWakeWord = false;
-              this.onState({ listening: true, awake: true, error: "" });
-            }
-          }
-        } else {
-          interim += text;
-        }
-      }
-      if (interim) this.onTranscript(interim, false);
-    };
-
-    rec.onerror = (evt) => {
-      if (evt.error === "no-speech" || evt.error === "aborted") return;
-      this.onState({ listening: false, error: `Voice error: ${evt.error}` });
-    };
-
-    rec.onend = () => {
-      if (this.running) {
-        try {
-          rec.start();
-        } catch {
-          this.running = false;
-          this._stopMeter();
-          this.onState({ listening: false, awake: false, error: "" });
-        }
-      }
-    };
-
-    this.recognition = rec;
-    try {
-      rec.start();
-      this._startMeter();
-      this.onState({ listening: true, awake: !requireWakeWord, error: "" });
-      return true;
-    } catch (err) {
-      this.running = false;
-      this.onState({ listening: false, error: err.message });
-      return false;
-    }
+    this.wakeRequired = this.requireWakeWord = requireWakeWord;
+    this.session.start();
+    return this.session.active;
   }
 
   stop() {
-    this.running = false;
-    if (this.recognition) {
-      try {
-        this.recognition.onend = null;
-        this.recognition.stop();
-      } catch {
-        // Ignore
-      }
-      this.recognition = null;
-    }
-    this._stopMeter();
-    this.onState({ listening: false, awake: false, error: "" });
+    this.session.stop();
   }
 }

@@ -213,7 +213,7 @@ function ThinkingBlock({ text, live = false }) {
 }
 
 function ToolCallCard({ call, onRevertFile, onOpenInspectorTab }) {
-  const [open, setOpen] = useState(Boolean(call.result?.result?.diff));
+  const [open, setOpen] = useState(Boolean(call.result?.result?.diff || call.tool === "run_command"));
   const [revertError, setRevertError] = useState("");
   const [revertedPaths, setRevertedPaths] = useState([]);
   const [reverting, setReverting] = useState(false);
@@ -387,7 +387,31 @@ function ToolCallCard({ call, onRevertFile, onOpenInspectorTab }) {
               </pre>
             </div>
           )}
-          {call.result && (
+          {call.tool === "run_command" && (call.output || call.result?.result) && (
+            <div className="space-y-2">
+              {["stdout", "stderr"].map((stream) => {
+                const text = call.result?.result?.[stream] ?? call.output?.[stream];
+                return text ? (
+                  <div key={stream}>
+                    <div className="text-[10px] uppercase tracking-wider text-slate-500">{stream}</div>
+                    <pre className={`max-h-60 overflow-y-auto whitespace-pre-wrap break-all ${stream === "stderr" ? "text-rose-300" : "text-slate-300"}`}>
+                      {text}
+                    </pre>
+                  </div>
+                ) : null;
+              })}
+              {call.result?.result && (
+                <div className="text-[11px] text-slate-400">
+                  {call.result.result.canceled ? "Stopped" : call.result.result.timedOut ? "Timed out" :
+                    `Exit code ${call.result.result.exitCode ?? "unknown"}`}
+                </div>
+              )}
+            </div>
+          )}
+          {call.tool === "run_command" && call.result?.error && (
+            <p className="text-rose-300">{call.result.error}</p>
+          )}
+          {call.result && call.tool !== "run_command" && (
             <div>
               <div className="text-[10px] uppercase tracking-wider text-slate-500 mb-1">
                 {call.result?.result?.diff ? "File Diff" : call.status === "error" ? "Error" : "Output"}

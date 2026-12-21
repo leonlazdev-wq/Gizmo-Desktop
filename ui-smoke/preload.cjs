@@ -49,8 +49,20 @@ contextBridge.exposeInMainWorld("gizmo", {
       } else if (turn === 3) {
         emit({ type: "done", reply: "The selected local model is no longer loaded.",
           stopReason: "model_error", modelRecovery: { model: "fixture.gguf", loadedModel: "" }, toolCalls: [] });
-      } else if (turn > 3) {
+      } else if (turn === 4) {
         emit({ type: "done", reply: "Recovered model successfully.", toolCalls: [] });
+      } else if (turn === 5) {
+        const call = { id: "command-fixture", tool: "run_command", status: "running",
+          params: { command: "node check.cjs" } };
+        emit({ type: "tool_start", call });
+        emit({ type: "tool_output", id: call.id, stream: "stdout", text: "Running check..." });
+        setTimeout(() => {
+          const done = { ...call, status: "done", result: { ok: true, result: {
+            exitCode: 0, stdout: "Running check...\nPassed", stderr: "",
+          } } };
+          emit({ type: "tool_result", call: done });
+          emit({ type: "done", reply: "Command completed.", toolCalls: [done] });
+        }, 600);
       } else {
         const call = {
           id: "patch-fixture", tool: "apply_patch", status: "done", params: {},

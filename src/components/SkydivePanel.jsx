@@ -26,6 +26,8 @@ export default function SkydivePanel({
   onSaveSettings,
   wakeListening,
   wakeAwake,
+  wakeError,
+  onOpenHud,
   lastTranscript,
   audioLevel,
   onToggleWake,
@@ -40,6 +42,7 @@ export default function SkydivePanel({
   const [caps, setCaps] = useState(null);
   const [previewUrl, setPreviewUrl] = useState("");
   const [capturing, setCapturing] = useState(false);
+  const [startup, setStartup] = useState(null);
 
   const activeRouteLabel = `${settings?.activeProvider || "gizmo"} · ${
     settings?.skydive?.visionModel || settings?.activeModel || "auto"
@@ -54,6 +57,10 @@ export default function SkydivePanel({
   useEffect(() => {
     window.gizmo?.skydiveCapabilities().then(setCaps).catch(() => {});
   }, []);
+
+  useEffect(() => {
+    window.gizmo?.skydiveStartupStatus?.().then(setStartup).catch(() => {});
+  }, [settings?.skydive?.hotkey]);
 
   useEffect(() => {
     if (skydiveState?.latestScreenshot) {
@@ -117,6 +124,19 @@ export default function SkydivePanel({
               </div>
             </div>
           )}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.09] p-3">
+          <div className="text-[12px] text-zinc-400">
+            {startup?.registered
+              ? `Shortcut requested: ${startup.active}`
+              : startup?.error || "Open the command bar to type a Skydive task."}
+            {startup?.error && startup.active && <div>Previous shortcut still active: {startup.active}</div>}
+          </div>
+          <button type="button" onClick={onOpenHud}
+            className="gizmo-btn accent-soft rounded-lg border px-3 py-1.5 text-[12px]">
+            Open command bar
+          </button>
         </div>
 
         {/* Pending Approval Banner */}
@@ -220,6 +240,9 @@ export default function SkydivePanel({
                 ))}
               </div>
 
+              {wakeError && (
+                <p role="status" className="mt-2 text-[12px] text-amber-300">{wakeError}</p>
+              )}
               {lastTranscript && (
                 <div className="mt-3 w-full rounded-lg border border-white/[0.07] bg-black/30 px-3 py-1.5 text-[11.5px] font-mono text-zinc-300 truncate">
                   &ldquo;{lastTranscript}&rdquo;
@@ -310,6 +333,9 @@ export default function SkydivePanel({
                   </button>
                 ))}
               </div>
+              {skydiveState?.startError && (
+                <p role="status" className="text-[12px] text-amber-300">{skydiveState.startError}</p>
+              )}
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-mono text-zinc-500">
                   {skydiveState?.running ? skydiveState.phase || "Running..." : "Ready"}

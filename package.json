@@ -1,6 +1,7 @@
 {
   "name": "gizmo-desktop",
   "productName": "Gizmo Desktop",
+  "desktopName": "com.gizmoai.desktop.desktop",
   "version": "1.0.0",
   "description": "AI Desktop Studio for Code, Work, Agent Mode, and Hey Gizmo Skydive desktop control on Linux and Windows",
   "author": "leonlazdev-wq",
@@ -65,6 +66,7 @@
       "target": ["AppImage", "tar.gz"],
       "category": "Development",
       "executableName": "gizmo-desktop",
+      "syncDesktopName": true,
       "icon": "assets/icon.png",
       "artifactName": "Gizmo-Desktop-${version}-linux-${arch}.${ext}"
     },

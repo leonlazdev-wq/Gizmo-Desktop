@@ -651,7 +651,7 @@ async function dispatchDesktopTool(
   params,
   {
     workspacePath, settings = {}, onEvent, skydiveHandlers, BrowserWindowCtor,
-    mode = "code", skillCatalog, seenProjectInstructions,
+    mode = "code", skillCatalog, seenProjectInstructions, signal, onCommandOutput,
   } = {},
 ) {
   const name = canonicalToolName(rawName);
@@ -803,7 +803,7 @@ async function dispatchDesktopTool(
           };
         }
       }
-      const result = await executeWorkspaceTool(name, args, workspacePath);
+      const result = await executeWorkspaceTool(name, args, workspacePath, { signal, onOutput: onCommandOutput });
       if (result?.ok && result.result && instructions.length) {
         const newInstructions = seenProjectInstructions instanceof Set
           ? instructions.filter((item) => !seenProjectInstructions.has(item.path)) : instructions;
@@ -952,7 +952,11 @@ async function runAgentTurn({
   const advertisedNames = new Set(toolSpecs.map((spec) => canonicalToolName(spec.name)));
 
   for (let round = 0; round < maxRounds; round++) {
-    if (signal?.aborted) throw new Error("Cancelled");
+    if (signal?.aborted) {
+      stopReason = "cancelled";
+      finalReply = "Stopped by user. Completed actions are preserved.";
+      break;
+    }
     onEvent?.({ type: "round_start", round });
 
     let roundText = "";
@@ -983,7 +987,11 @@ async function runAgentTurn({
         onToken: (tok) => sanitizer.push(tok),
       });
     } catch (error) {
-      if (signal?.aborted) throw error;
+      if (signal?.aborted) {
+        stopReason = "cancelled";
+        finalReply = "Stopped by user. Completed actions are preserved.";
+        break;
+      }
       stopReason = "model_error";
       modelRecovery = error?.modelRecovery;
       const progress = toolCalls.length
@@ -1113,6 +1121,8 @@ async function runAgentTurn({
           mode: normalizedMode,
           skillCatalog,
           seenProjectInstructions,
+          signal,
+          onCommandOutput: (output) => onEvent?.({ type: "tool_output", id: callId, ...output }),
         });
       } catch (err) {
         toolResult = { ok: false, error: err?.message || String(err) };
@@ -1137,11 +1147,16 @@ async function runAgentTurn({
       roundResults.push(...settled);
     } else {
       for (let idx = 0; idx < calls.length; idx++) {
-        if (signal?.aborted) throw new Error("Cancelled");
+        if (signal?.aborted) break;
         roundResults.push(await executeSingleCall(calls[idx], idx));
       }
     }
 
+    if (signal?.aborted) {
+      stopReason = "cancelled";
+      finalReply = "Stopped by user. Completed actions are preserved.";
+      break;
+    }
     roundSummaries.set(messages.length, summarizeToolRound(calls, roundResults));
     messages.push({ role: "assistant", content: reply, ...(nativeResponse ? { nativeResponse } : {}) });
 

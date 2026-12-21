@@ -104,6 +104,7 @@ export default function App() {
   const voiceRef = useRef(null);
   const [wakeListening, setWakeListening] = useState(false);
   const [wakeAwake, setWakeAwake] = useState(false);
+  const [wakeError, setWakeError] = useState("");
   const [audioLevel, setAudioLevel] = useState(0);
   const [lastTranscript, setLastTranscript] = useState("");
   const [skydiveState, setSkydiveState] = useState({
@@ -467,6 +468,10 @@ export default function App() {
           setInspectorTab("browser");
           setInspectorOpen(true);
         }
+      } else if (evt.type === "tool_output") {
+        setStreamingTools((prev) => prev.map((call) => call.id === evt.id ? {
+          ...call, output: { ...call.output, [evt.stream]: ((call.output?.[evt.stream] || "") + evt.text).slice(-16000) },
+        } : call));
       } else if (evt.type === "tool_result") {
         setPendingToolApproval(null);
         setStreamingTools((prev) =>
@@ -544,6 +549,7 @@ export default function App() {
         const next = { ...prev, active: true };
         if (evt.type === "started") {
           next.running = true;
+          next.startError = "";
           next.pendingApproval = null;
           next.phase = `Running (${evt.executionMode})`;
           next.events = [
@@ -576,6 +582,7 @@ export default function App() {
         } else if (evt.type === "error") {
           next.running = false;
           next.phase = "Error";
+          next.startError = evt.error || "Skydive stopped.";
           next.events = [
             { label: `Error: ${evt.error}`, detail: "failed" },
             ...prev.events.slice(0, 29),
@@ -587,11 +594,13 @@ export default function App() {
       });
     });
 
-    const offWake = window.gizmo.onSkydiveWake(() => {
-      setSkydiveEnabled(true);
-      setInspectorTab("skydive");
-      setInspectorOpen(true);
-      toggleWake(true);
+    const offWake = window.gizmo.onSkydiveWake((event) => {
+      setSkydiveEnabled(event?.open !== false);
+      if (event?.open !== false) {
+        // The HUD owns the microphone while it is open.
+        voiceRef.current?.stop();
+        setInspectorTab("skydive");
+      }
     });
 
     const offLink = window.gizmo.onDeepLink((data) => {
@@ -609,7 +618,7 @@ export default function App() {
 
   const startSkydive = useCallback(
     (goal, executionMode, typingSpeed) => {
-      setSkydiveState((prev) => ({ ...prev, active: true }));
+      setSkydiveState((prev) => ({ ...prev, active: true, startError: "" }));
       setInspectorTab("skydive");
       setInspectorOpen(true);
       window.gizmo?.skydiveStart({
@@ -618,6 +627,12 @@ export default function App() {
         typingSpeed: typingSpeed || settings?.skydive?.typingSpeed || "fast",
         provider: settings?.activeProvider,
         model: settings?.activeModel,
+      }).then((result) => {
+        if (result?.ok === false) {
+          setSkydiveState((prev) => ({ ...prev, phase: "Error", startError: result.error, running: false }));
+        }
+      }).catch((error) => {
+        setSkydiveState((prev) => ({ ...prev, phase: "Error", startError: error.message, running: false }));
       });
     },
     [settings],
@@ -634,8 +649,9 @@ export default function App() {
         onTranscript: (txt) => setLastTranscript(txt),
         onLevel: (lvl) => setAudioLevel(lvl),
         onState: (st) => {
-          setWakeListening(Boolean(st.listening));
+          setWakeListening(Boolean(st.active));
           setWakeAwake(Boolean(st.awake));
+          setWakeError(st.error || "");
         },
         onCommand: (cmd) => {
           setLastTranscript(cmd);
@@ -905,8 +921,12 @@ export default function App() {
                     onSaveSettings={updateSettings}
                     wakeListening={wakeListening}
                     wakeAwake={wakeAwake}
+                    wakeError={wakeError}
                     lastTranscript={lastTranscript}
                     audioLevel={audioLevel}
+                    onOpenHud={() => window.gizmo?.openSkydiveHud?.({
+                      minimizeMain: true, startListening: false, focusInput: true,
+                    })}
                     onToggleWake={() => toggleWake(false)}
                     skydiveState={skydiveState}
                     onStartSkydive={startSkydive}
