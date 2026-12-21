@@ -27,7 +27,12 @@ function fixture() {
     '#!/usr/bin/env bash\necho "npm $*" >> "$CALL_LOG"\n' +
     'if [[ "$1" == test && "${FAIL_TESTS:-}" == 1 ]]; then exit 1; fi\n', { mode: 0o755 });
   fs.writeFileSync(path.join(bin, "node"),
-    `#!/usr/bin/env bash\nexec ${JSON.stringify(process.execPath)} "$@"\n`, { mode: 0o755 });
+    '#!/usr/bin/env bash\n' +
+    'if [[ "${1:-}" == -p && "${2:-}" == *process.versions.node* ]]; then\n' +
+    '  echo "${GIZMO_TEST_NODE_SUPPORTED:-true}"\n' +
+    '  exit 0\n' +
+    'fi\n' +
+    `exec ${JSON.stringify(process.execPath)} "$@"\n`, { mode: 0o755 });
   const git = (cwd, ...args) => execFileSync("git", args, { cwd, stdio: "pipe" });
   git(origin, "init", "--initial-branch=main");
   git(origin, "add", ".");
@@ -68,6 +73,18 @@ test("updater stops before building or launching when tests fail", { skip: proce
     assert.deepEqual(fs.readFileSync(f.log, "utf8").trim().split("\n"), [
       "npm ci --no-audit --no-fund", "ensure", "npm test",
     ]);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("updater stops before changing files when Node is older than 20", { skip: process.platform === "win32" }, () => {
+  const f = fixture();
+  try {
+    const result = f.run({ GIZMO_TEST_NODE_SUPPORTED: "false" });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /requires Node\.js 20 or newer/);
+    assert.equal(fs.existsSync(f.log), false);
   } finally {
     f.cleanup();
   }
