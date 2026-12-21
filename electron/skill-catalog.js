@@ -20,6 +20,9 @@ const STOP_WORDS = new Set([
   "have", "help", "into", "make", "more", "need", "only", "project", "should", "skill",
   "that", "the", "their", "this", "use", "using", "when", "with", "work", "your",
 ]);
+const GENERAL_TRIGGERS = new Set([
+  "add", "build", "edit", "feature", "fix", "implement", "plan", "refactor", "review", "test", "update",
+]);
 const WORD_FORMS = {
   tests: "test", testing: "test", tested: "test", debugging: "debug", debugged: "debug",
   designs: "design", designing: "design", documentation: "docs", documents: "docs",
@@ -129,7 +132,7 @@ function rankSkills(catalog, query) {
     for (const trigger of skill.triggers || []) {
       const phrase = words(trigger).join(" ");
       if (phrase && normalizedQuery.includes(" " + phrase + " ") &&
-          meaningfulWords(trigger).length) score += 6;
+          meaningfulWords(trigger).length) score += GENERAL_TRIGGERS.has(phrase) ? 2 : 6;
     }
     const nameWords = meaningfulWords(skill.name);
     score += nameWords.filter((word) => queryWords.has(word)).length * 3;

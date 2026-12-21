@@ -143,6 +143,40 @@ npm run build:renderer
 GitHub Actions runs these checks on Ubuntu and Windows with Node.js 20 and 22
 for changes to `main` and pull requests.
 
+## Coding evaluation
+
+The `coding-v1` suite contains four small JavaScript tasks covering bug fixes,
+formatting, multi-file changes and regression tests. Each task has independent
+checks. Run the scripted smoke test without contacting a model.
+
+```bash
+node evals/coding-eval.js --demo
+```
+
+For a real Gizmo model run, configure a provider in Desktop, then explicitly
+start the evaluation. Live runs may use your provider's quota or incur charges.
+
+```bash
+node evals/coding-eval.js --live --provider gizmo --model auto
+```
+
+The report includes task results, elapsed time, tool calls and selected skills.
+The demo uses scripted answers and does not measure model quality. Four tasks
+provide a starting point for comparison and cannot establish overall parity.
+
+To compare another coding tool, prepare a separate set of task folders. Give
+the tool each folder and its `TASK.md`, then score the result.
+
+```bash
+node evals/coding-eval.js --prepare ./comparison-run
+# Run the other tool in each task folder.
+node evals/coding-eval.js --score ./comparison-run
+```
+
+Scoring executes the task code and tests. Use a disposable working environment
+for code you have not reviewed. Keep model, effort and environment comparable
+when interpreting results.
+
 ## License & Credits
 
 Licensed under the [MIT License](LICENSE).

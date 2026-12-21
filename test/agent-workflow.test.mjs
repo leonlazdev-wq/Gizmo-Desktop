@@ -144,6 +144,26 @@ test("an interrupted first response retains visible text and can be retried", as
   assert.equal(result.toolCalls.length, 0);
 });
 
+test("a limited tool turn reports unavailable tools without executing them", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "gizmo-limited-turn-"));
+  const data = path.join(root, "data");
+  fs.mkdirSync(data);
+  let step = 0;
+  try {
+    const result = await runAgentTurn({
+      workspacePath: root, skillBaseDir: data, userMessage: "Inspect the project",
+      allowedToolNames: ["read_file"],
+      chatCompletionFn: async ({ messages }) => {
+        if (step++ === 0) return call("write_file", { path: "item.js", content: "changed" });
+        assert.match(messages.at(-1).content, /unavailable for this turn/);
+        return "Inspection complete.";
+      },
+    });
+    assert.equal(result.toolCalls[0].status, "error");
+    assert.equal(fs.existsSync(path.join(root, "item.js")), false);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test("a turn that reaches its tool limit offers a resumable result", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "gizmo-limit-turn-"));
   const workspace = path.join(root, "workspace");

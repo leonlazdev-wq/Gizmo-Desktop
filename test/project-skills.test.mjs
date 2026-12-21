@@ -79,6 +79,16 @@ test("follow-up requests retain the preceding task's skill context", () => {
   } finally { f.cleanup(); }
 });
 
+test("generic verbs do not select an unrelated full-stack skill for a test task", () => {
+  const f = fixture();
+  try {
+    const skills = catalog.getSkillCatalog({ baseDir: f.data, workspacePath: f.workspace });
+    const selected = catalog.selectSkills(skills, "Fix the slug function and add regression tests", f.workspace);
+    assert.ok(selected.some((skill) => skill.name === "Test-Driven Verification"));
+    assert.ok(!selected.some((skill) => skill.name === "Full-Stack Feature Builder"));
+  } finally { f.cleanup(); }
+});
+
 test("file reads and skill tools return scoped project context", async () => {
   const f = fixture();
   try {

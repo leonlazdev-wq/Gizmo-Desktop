@@ -94,6 +94,7 @@ const MUTATING_TOOLS = new Set([
   "multi_edit",
   "revert_file",
   "run_command",
+  "run_command",
   "skydive_run",
 ]);
 
@@ -845,6 +846,7 @@ async function runAgentTurn({
   signal,
   chatCompletionFn = chatCompletion,
   skillBaseDir,
+  allowedToolNames,
 }) {
   const normalizedMode = mode === "work" ? "work" : "code";
   const effectiveSkydive = Boolean(skydiveEnabled || settings?.skydive?.enabled);
@@ -870,7 +872,9 @@ async function runAgentTurn({
   const seenProjectInstructions = new Set(projectInstructions.map((item) => item.path));
   onEvent?.({ type: "skills_selected", skills: activeSkills.map(({ id, name, source }) => ({ id, name, source })) });
 
-  const toolSpecs = getToolSpecsForMode(normalizedMode, { skydiveEnabled: effectiveSkydive });
+  const allowedTools = Array.isArray(allowedToolNames) ? new Set(allowedToolNames) : null;
+  const toolSpecs = getToolSpecsForMode(normalizedMode, { skydiveEnabled: effectiveSkydive })
+    .filter((spec) => !allowedTools || allowedTools.has(spec.name));
   const systemPrompt = buildSystemPrompt({
     mode: normalizedMode,
     effort,
@@ -1018,6 +1022,13 @@ async function runAgentTurn({
         result: null,
       };
       toolCalls.push(entry);
+
+      if (allowedTools && !allowedTools.has(call.tool)) {
+        entry.status = "error";
+        entry.result = { ok: false, error: "This tool is unavailable for this turn." };
+        onEvent?.({ type: "tool_result", call: { ...entry } });
+        return { tool: call.tool, denied: false, result: entry.result };
+      }
 
       const needsApproval =
         normalizedMode === "code" &&
