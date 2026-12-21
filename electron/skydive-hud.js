@@ -184,7 +184,7 @@ function startSpeechRecognition() {
         else if (!isWorking && state.phase === "starting") setStatus(localWhisper ? "Loading local speech model and microphone…" : "Starting microphone…", "listening");
         else if (state.listening) {
           if (!localWhisper) modelTag.textContent = "System speech recognition";
-          if (!isWorking) setStatus(localWhisper ? "Listening in English and Swedish — speak a command or type above" : "Listening — speak a command or type above", "listening");
+          if (!isWorking) setStatus(localWhisper ? "Listening with automatic multilingual detection — speak or switch languages naturally" : "Listening — speak a command or type above", "listening");
         }
         else if (!isWorking && state.phase === "idle") {
           modelTag.textContent = localWhisper ? "Whisper Turbo · Local" : "System speech recognition";

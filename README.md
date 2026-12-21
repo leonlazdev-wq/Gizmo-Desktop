@@ -52,7 +52,8 @@ The speech setup downloads the multilingual Whisper Large-v3 Turbo Q5 model from
 Hugging Face, checks its SHA-256, and builds the local whisper.cpp runtime with
 Vulkan. The model stays in `~/.gizmo-desktop/speech/`; audio for Skydive speech
 recognition is processed by that local runtime. The first model load can take a
-few seconds. English and Swedish are detected automatically per spoken phrase.
+few seconds. Language is detected automatically for each phrase, including
+English and Swedish; you can switch between supported languages while speaking.
 Windows and macOS keep the existing system speech-recognition fallback; the
 Vulkan model installer currently targets Fedora and other Linux distributions.
 

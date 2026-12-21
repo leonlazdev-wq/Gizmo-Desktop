@@ -113,7 +113,7 @@ export default function SkydivePanel({
                 </span>
               </div>
               <p className="text-[12.5px] text-zinc-400">
-                Say <span className="font-mono text-zinc-200">&ldquo;Hey Gizmo&rdquo;</span> or type below — {localSpeechAvailable ? "local Whisper Turbo listens in English and Swedish" : "system speech recognition listens"} while Skydive controls your apps.
+                Say <span className="font-mono text-zinc-200">&ldquo;Hey Gizmo&rdquo;</span> or type below — {localSpeechAvailable ? "local Whisper Turbo automatically detects language, including English and Swedish" : "system speech recognition listens"} while Skydive controls your apps.
               </p>
             </div>
           </div>
@@ -142,8 +142,8 @@ export default function SkydivePanel({
                 : speechInstalled === null
                 ? "Checking the local model and Vulkan runtime…"
                 : speechInstalled
-                  ? "Whisper Large-v3 Turbo Q5 · English and Swedish · local Vulkan GPU"
-                  : "Install the local model once to enable bilingual GPU transcription."}
+                  ? "Whisper Large-v3 Turbo Q5 · multilingual auto-detection · local Vulkan GPU"
+                  : "Install the local model once to enable multilingual GPU transcription."}
             </div>
             {localSpeechAvailable && speechInstalled === false && (
               <code className="mt-1 block text-[10px] text-cyan-300">bash scripts/install-skydive-speech.sh</code>
