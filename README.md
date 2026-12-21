@@ -13,7 +13,7 @@
   - Transparent click-through on-screen pointer, click ripples, target boxes, and live captions.
   - Safety approval gates before destructive / send / purchase / submit actions + `Esc` emergency stop.
 - **Models & Effort** — Connect to your **Gizmo Server** (home GPU + cloud providers), local **Ollama**, **llama.cpp (`llama-server`)**, **LM Studio**, or direct API keys. Switch reasoning **Effort** (`Low` / `Med` / `High` / `Max`) right in the composer.
-- **Skills Studio & Custom Skills** — Toggle built-in skills or create custom `SKILL.md` skills stored in `~/.gizmo-desktop/skills/`.
+- **Skills Studio** — Toggle built-in skills, create custom skills and use skills supplied by an open project. Gizmo matches skills to each request and shows the selected skills below the response.
 - **`gizmo://` Deep Links** — Launch directly from the Gizmo web app into a repo or server (`gizmo://open?server=...&repo=...`).
 
 ## Quick Start (Linux & Windows)
@@ -64,6 +64,58 @@ The updater fast-forwards `main`, installs the locked dependencies, runs tests, 
 renderer and refreshes the desktop shortcut. It stops before launching if a step fails.
 Local changes are preserved if Git cannot fast-forward. If you have an older modified
 checkout, clone into a new directory and run the same updater there.
+
+### Windows
+
+Install Git and Node.js 20 or newer, then run these commands in PowerShell.
+
+```powershell
+cd $HOME
+git clone https://github.com/leonlazdev-wq/Gizmo-Desktop.git
+cd Gizmo-Desktop
+npm ci
+npm start
+```
+
+To update an existing checkout, close Gizmo Desktop first.
+
+```powershell
+cd "$HOME\Gizmo-Desktop"
+git pull --ff-only origin main
+npm ci
+npm test
+npm start
+```
+
+If PowerShell blocks the npm script, use `npm.cmd` for the same commands.
+
+## Project instructions and skills
+
+Open a repository with **Open folder** in Code Mode. Gizmo reads `AGENTS.md` in the
+repository root and in the directories containing files it works on. It uses
+`CLAUDE.md` as a fallback in each directory. More specific instructions take
+precedence. Long instruction files can be read in full with the file tools.
+
+Project skills are discovered in `.agents/skills/`, `.claude/skills/`,
+`skills/` and `Skills/`. Each skill lives in a folder containing `SKILL.md`.
+One level of category folders is also supported. For example, create
+`.agents/skills/component-tests/SKILL.md` with the following content.
+
+```markdown
+---
+name: Component Tests
+description: Write focused tests for React components.
+mode: code
+triggers: react, component, test
+---
+Read the existing test conventions. Cover the main interaction and error states.
+Run the relevant test command after changes.
+```
+
+The optional `mode` is `code`, `work` or `both` and defaults to `both`.
+Gizmo can find additional skills with `list_skills` and read their instructions
+with `read_skill`. Long skills are read in pages using `nextOffset`. Set
+`enabled: false` in a project skill's front matter to exclude it.
 
 ### Interrupted streams
 

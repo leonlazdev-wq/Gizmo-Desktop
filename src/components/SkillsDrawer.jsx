@@ -778,7 +778,7 @@ export default function SkillsDrawer({
                     color: "var(--text-faint)",
                   }}
                 >
-                  <span>Active skills are injected into every prompt.</span>
+                  <span>Enabled skills are matched to each request. Gizmo can also read a skill on demand.</span>
                   <span className="font-mono">{activeCount} on</span>
                 </div>
               </>

@@ -29,7 +29,11 @@ const {
   browserResearch,
   agentBrowserRun,
 } = require("./gizmo-tools");
-const { getActiveSkills, buildActiveSkillsPrompt } = require("./skills-store");
+const { buildActiveSkillsPrompt } = require("./skills-store");
+const {
+  SKILL_TOOL_SPECS, getSkillCatalog, readSkill, selectSkills, listSkillsForQuery, skillQueryForTurn,
+} = require("./skill-catalog");
+const { readProjectInstructions } = require("./project-context");
 const { buildSystemPrompt: buildEliteSystemPrompt } = require("./system-prompt");
 
 const TOOL_ALIASES = {
@@ -98,6 +102,7 @@ const ALL_KNOWN_TOOLS = new Set([
   ...GIZMO_WEB_TOOL_DEFINITIONS.map((d) => d.name),
   ...BROWSER_TOOL_DEFINITIONS.map((d) => d.name),
   ...SKYDIVE_TOOL_DEFINITIONS.map((d) => d.name),
+  ...SKILL_TOOL_SPECS.map((d) => d.name),
   "goal_plan",
   "set_goal_plan",
   "create_artifact",
@@ -118,6 +123,7 @@ function getToolSpecsForMode(mode = "code", { skydiveEnabled = false } = {}) {
   }
   for (const s of GIZMO_WEB_TOOL_DEFINITIONS) push(s);
   for (const s of BROWSER_TOOL_DEFINITIONS) push(s);
+  for (const s of SKILL_TOOL_SPECS) push(s);
   if (skydiveEnabled) {
     for (const s of SKYDIVE_TOOL_DEFINITIONS) push(s);
   }
@@ -130,6 +136,7 @@ function buildSystemPrompt({
   workspacePath = "",
   repoPath = "",
   repoSnapshot = null,
+  projectInstructions = [],
   activeSkills = null,
   skillsPrompt = "",
   toolSpecs = null,
@@ -154,6 +161,7 @@ function buildSystemPrompt({
     mode: normalizedMode,
     repoPath: repoPath || workspacePath || "",
     repoSnapshot,
+    projectInstructions,
     activeSkills: resolvedSkills,
     toolSpecs: resolvedSpecs,
     skydiveEnabled: Boolean(skydiveEnabled),
@@ -637,12 +645,25 @@ function formatUserMessageWithAttachments(userMessage, attachments = []) {
 async function dispatchDesktopTool(
   rawName,
   params,
-  { workspacePath, settings = {}, onEvent, skydiveHandlers, BrowserWindowCtor } = {},
+  {
+    workspacePath, settings = {}, onEvent, skydiveHandlers, BrowserWindowCtor,
+    mode = "code", skillCatalog, seenProjectInstructions,
+  } = {},
 ) {
   const name = canonicalToolName(rawName);
   const args = normalizeToolParams(name, params);
 
   switch (name) {
+    case "list_skills": {
+      const catalog = skillCatalog || getSkillCatalog({ workspacePath, mode });
+      return { ok: true, result: listSkillsForQuery(catalog, args.query, args.limit) };
+    }
+    case "read_skill": {
+      const catalog = skillCatalog || getSkillCatalog({ workspacePath, mode });
+      const result = readSkill(catalog, args.id, workspacePath, args.offset, args.max_chars);
+      onEvent?.({ type: "skill_read", skill: { id: result.id, name: result.name, source: result.source } });
+      return { ok: true, result };
+    }
     case "web_search":
       return { ok: true, result: await webSearch(args.query, args.count) };
     case "wikipedia":
@@ -759,7 +780,31 @@ async function dispatchDesktopTool(
             "No repository folder is currently open in Gizmo Desktop. Tell the user to click 'Open folder' in the top bar so you can inspect and edit their repo.",
         };
       }
-      return executeWorkspaceTool(name, args, workspacePath);
+      const scopedPaths = ["read_file", "file_outline", "write_file", "edit_file", "multi_edit", "revert_file"];
+      const instructions = args.path && scopedPaths.includes(name)
+        ? readProjectInstructions(workspacePath, args.path, { file: true, includeRoot: false }) : [];
+      const edits = ["write_file", "edit_file", "multi_edit", "revert_file"];
+      if (seenProjectInstructions instanceof Set && edits.includes(name)) {
+        const unread = instructions.filter((item) => !seenProjectInstructions.has(item.path));
+        if (unread.length) {
+          unread.forEach((item) => seenProjectInstructions.add(item.path));
+          return {
+            ok: false,
+            error: "Review the project instructions for this file, then retry the edit.",
+            result: { projectInstructions: unread },
+          };
+        }
+      }
+      const result = await executeWorkspaceTool(name, args, workspacePath);
+      if (result?.ok && result.result && instructions.length) {
+        const newInstructions = seenProjectInstructions instanceof Set
+          ? instructions.filter((item) => !seenProjectInstructions.has(item.path)) : instructions;
+        if (seenProjectInstructions instanceof Set) {
+          newInstructions.forEach((item) => seenProjectInstructions.add(item.path));
+        }
+        if (newInstructions.length) result.result = { projectInstructions: newInstructions, ...result.result };
+      }
+      return result;
     }
   }
 }
@@ -799,6 +844,7 @@ async function runAgentTurn({
   BrowserWindowCtor,
   signal,
   chatCompletionFn = chatCompletion,
+  skillBaseDir,
 }) {
   const normalizedMode = mode === "work" ? "work" : "code";
   const effectiveSkydive = Boolean(skydiveEnabled || settings?.skydive?.enabled);
@@ -813,12 +859,16 @@ async function runAgentTurn({
     }
   }
 
-  let activeSkills = [];
+  let skillCatalog = [];
   try {
-    activeSkills = getActiveSkills(undefined, { mode: normalizedMode });
+    skillCatalog = getSkillCatalog({ baseDir: skillBaseDir, workspacePath, mode: normalizedMode });
   } catch {
-    activeSkills = buildActiveSkillsPrompt(undefined, [], { mode: normalizedMode });
+    // The conversation can still proceed if the local skills directory is unavailable.
   }
+  const activeSkills = selectSkills(skillCatalog, skillQueryForTurn(userMessage, history), workspacePath);
+  const projectInstructions = normalizedMode === "code" ? readProjectInstructions(workspacePath) : [];
+  const seenProjectInstructions = new Set(projectInstructions.map((item) => item.path));
+  onEvent?.({ type: "skills_selected", skills: activeSkills.map(({ id, name, source }) => ({ id, name, source })) });
 
   const toolSpecs = getToolSpecsForMode(normalizedMode, { skydiveEnabled: effectiveSkydive });
   const systemPrompt = buildSystemPrompt({
@@ -827,6 +877,7 @@ async function runAgentTurn({
     workspacePath,
     repoPath: workspacePath,
     repoSnapshot,
+    projectInstructions,
     activeSkills,
     toolSpecs,
     skydiveEnabled: effectiveSkydive,
@@ -841,10 +892,16 @@ async function runAgentTurn({
   const userTurnMsg = formatUserMessageWithAttachments(userMessage, attachments);
   const messages = [
     { role: "system", content: systemPrompt },
-    ...(Array.isArray(history) ? history : []).map((m) => ({
-      role: m.role,
-      content: m.content,
-    })),
+    ...(Array.isArray(history) ? history : []).map((m) => {
+      let content = String(m.content || "");
+      if (m.role === "assistant" && m.stopReason && Array.isArray(m.toolCalls)) {
+        const actions = m.toolCalls.slice(-20).map((call) => ({
+          tool: call.tool, status: call.status, path: call.params?.path || undefined,
+        }));
+        content += "\n\nPrevious turn's tool actions " + JSON.stringify(actions);
+      }
+      return { role: m.role, content };
+    }),
     userTurnMsg,
   ];
 
@@ -858,6 +915,7 @@ async function runAgentTurn({
       : 8;
 
   let finalReply = "";
+  let stopReason = null;
   let allThinking = "";
   const toolCalls = [];
   const mutatingEditTools = new Set(["write_file", "edit_file", "multi_edit", "revert_file", "run_command"]);
@@ -868,30 +926,47 @@ async function runAgentTurn({
     if (signal?.aborted) throw new Error("Cancelled");
     onEvent?.({ type: "round_start", round });
 
+    let roundText = "";
     const sanitizer = createStreamSanitizer((safeTok) => {
+      roundText += safeTok;
       onEvent?.({ type: "token", token: safeTok, round });
     });
 
-    const reply = await chatCompletionFn({
-      settings,
-      provider,
-      model,
-      messages,
-      effort,
-      useWebChat: false,
-      signal,
-      onThought: (thoughtTok) => {
-        if (!thoughtTok) return;
-        allThinking += thoughtTok;
-        onEvent?.({ type: "thinking", token: thoughtTok, round });
-      },
-      onToken: (tok) => {
-        sanitizer.push(tok);
-      },
-    });
+    let reply;
+    try {
+      reply = await chatCompletionFn({
+        settings,
+        provider,
+        model,
+        messages,
+        effort,
+        useWebChat: false,
+        signal,
+        onThought: (thoughtTok) => {
+          if (!thoughtTok) return;
+          allThinking += thoughtTok;
+          onEvent?.({ type: "thinking", token: thoughtTok, round });
+        },
+        onToken: (tok) => sanitizer.push(tok),
+      });
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      stopReason = "model_error";
+      const progress = toolCalls.length
+        ? "Completed tool actions are preserved. Review the tool results and continue when ready."
+        : "You can retry when ready.";
+      finalReply = (roundText ? roundText.trim() + "\n\n" : "") +
+        "The model stopped before finishing. " + progress + "\n\n" + String(error?.message || error);
+      break;
+    }
 
     const { calls, cleanText } = extractToolCalls(reply, toolSpecs);
     if (!calls.length) {
+      if (!String(cleanText || reply || "").trim()) {
+        stopReason = "model_error";
+        finalReply = "The model returned an empty response. Review the progress and continue when ready.";
+        break;
+      }
       // Automatically catch and correct false "I can't run code / no environment access" refusals in Code Mode
       if (
         normalizedMode === "code" &&
@@ -988,6 +1063,9 @@ async function runAgentTurn({
           onEvent,
           skydiveHandlers,
           BrowserWindowCtor,
+          mode: normalizedMode,
+          skillCatalog,
+          seenProjectInstructions,
         });
       } catch (err) {
         toolResult = { ok: false, error: err?.message || String(err) };
@@ -1037,26 +1115,25 @@ async function runAgentTurn({
 
   // Never end with an empty reply if the tool loop hit maxRounds
   if (!finalReply && toolCalls.length > 0 && !signal?.aborted) {
+    stopReason = "round_limit";
     onEvent?.({ type: "round_start", round: maxRounds });
     messages.push({
       role: "user",
       content:
         "You have completed your tool calls for this turn. Do NOT call any more tools. Provide a clear, concise, thorough final answer to the user based on all tool outputs gathered above.",
     });
-    const synthesis = await chatCompletionFn({
-      settings,
-      provider,
-      model,
-      messages,
-      effort,
-      useWebChat: false,
-      signal,
-      onToken: (tok) => {
-        onEvent?.({ type: "token", token: tok, round: maxRounds });
-      },
-    });
-    const { cleanText } = extractToolCalls(synthesis, toolSpecs);
-    finalReply = cleanText || String(synthesis || "").trim();
+    try {
+      const synthesis = await chatCompletionFn({
+        settings, provider, model, messages, effort, useWebChat: false, signal,
+        onToken: (tok) => onEvent?.({ type: "token", token: tok, round: maxRounds }),
+      });
+      const { cleanText } = extractToolCalls(synthesis, toolSpecs);
+      finalReply = cleanText || "The model reached its step limit while working.";
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      finalReply = "The model could not summarize the completed tool actions.";
+    }
+    finalReply += "\n\nThis turn reached its step limit. Review the progress and continue if work remains.";
   }
 
   onEvent?.({
@@ -1064,8 +1141,9 @@ async function runAgentTurn({
     reply: finalReply,
     thinking: allThinking || undefined,
     toolCalls,
+    stopReason,
   });
-  return { reply: finalReply, thinking: allThinking || undefined, toolCalls };
+  return { reply: finalReply, thinking: allThinking || undefined, toolCalls, stopReason };
 }
 
 module.exports = {

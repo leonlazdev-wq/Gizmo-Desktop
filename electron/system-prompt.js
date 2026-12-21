@@ -4,6 +4,7 @@
  * rules, Skydive desktop control guidance, Goal Mode checklist rules, repository
  * snapshot, and active skills without bloating tokens.
  */
+const { formatProjectInstructions } = require("./project-context");
 
 const EFFORT_GUIDANCE = {
   low: {
@@ -100,6 +101,7 @@ function classifyTool(spec) {
   const name = String(spec?.name || "").trim();
   const explicit = String(spec?.category || "").trim().toLowerCase();
   if (explicit === "browser" || BROWSER_TOOL_NAMES.has(name)) return "Browser Agent (Auto-Activates)";
+  if (explicit === "skills") return "Skills";
   if (explicit === "skydive" || SKYDIVE_TOOL_PREFIXES.some((p) => name.startsWith(p))) return "Skydive Desktop";
   if (explicit === "goal" || explicit === "artifact" || GOAL_ARTIFACT_TOOL_NAMES.has(name)) return "Goals & Artifacts";
   if (explicit === "git" || name.startsWith("git_")) return "Git & Diff";
@@ -163,6 +165,7 @@ function formatToolManual(toolSpecs = []) {
   const groupOrder = [
     "Workspace & Shell",
     "Git & Diff",
+    "Skills",
     "Browser Agent (Auto-Activates)",
     "Web & Research",
     "Goals & Artifacts",
@@ -252,12 +255,14 @@ function formatActiveSkills(activeSkills, mode = "code") {
 
   if (!selected.length) return "";
   const blocks = selected.map((s) => {
-    const body = String(s.prompt ?? s.instructions ?? "").trim().slice(0, 420);
+    const body = String(s.prompt ?? s.instructions ?? "").trim();
     const meta = s.category ? ` (${s.category})` : "";
     const desc = s.description ? `${String(s.description).trim()}\n` : "";
-    return `### ${s.name || s.id || "Skill"}${meta}\n${desc}${body}`.trim();
+    const continuation = s.nextOffset != null
+      ? `\nContinue with read_skill id="${s.id}" offset=${s.nextOffset}.` : "";
+    return `### ${s.name || s.id || "Skill"}${meta}\n${desc}${body}${continuation}`.trim();
   });
-  return `## Active Skills\n${blocks.join("\n\n")}`.slice(0, 2800);
+  return `## Active Skills\n${blocks.join("\n\n")}`;
 }
 
 function pickGoalToolName(toolSpecs = []) {
@@ -271,6 +276,7 @@ function buildSystemPrompt({
   mode = "code",
   repoPath = "",
   repoSnapshot = null,
+  projectInstructions = [],
   activeSkills = [],
   toolSpecs = [],
   skydiveEnabled = false,
@@ -304,6 +310,10 @@ function buildSystemPrompt({
   }
 
   const sections = [identityLines.join("\n")];
+  if (normalizedMode === "code") {
+    const instructions = formatProjectInstructions(projectInstructions);
+    if (instructions) sections.push(instructions);
+  }
 
   // Unmistakable live-execution capability block right at the top so no model ever refuses to run tools
   if (normalizedMode === "code") {
@@ -338,6 +348,7 @@ function buildSystemPrompt({
         "## Code Mode Engineering Workflow",
         "1. **Orient fast**: locate relevant files and symbols with `find_files`, `list_files`/`list_dir`, `grep_search`, and `file_outline` instead of scanning blindly.",
         "2. **Read before editing**: call `read_file` on the exact line range you need before modifying any file.",
+        "   Follow the project instructions returned for that directory, including more specific AGENTS.md or CLAUDE.md files.",
         `3. **Plan multi-step work**: emit a crisp checklist via \`${goalTool}\` before substantial multi-file changes and update step status as you finish each step.`,
         "4. **Edit surgically**: prefer `edit_file` (or atomic `multi_edit` for multiple hunks in one file) over rewriting entire files with `write_file`. Preserve existing style, exports, and unrelated code.",
         "5. **Verify with real execution**: run tests, syntax checks, linters, or builds via `run_command`. Never claim checks passed without running them.",
@@ -411,6 +422,11 @@ function buildSystemPrompt({
   // Active skills
   const skillsBlock = formatActiveSkills(activeSkills, normalizedMode);
   if (skillsBlock) sections.push(skillsBlock);
+  sections.push([
+    "## Using skills",
+    "Relevant skills are selected for the current request. Use list_skills to find others and read_skill for their full instructions.",
+    "Follow a skill when it applies. If instructions continue, read the remaining sections using nextOffset.",
+  ].join("\n"));
 
   // Final quality & safety bar
   sections.push(

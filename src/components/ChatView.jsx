@@ -587,6 +587,20 @@ export default function ChatView({
 
                 {msg.thinking && <ThinkingBlock text={msg.thinking} />}
 
+                {Array.isArray(msg.selectedSkills) && msg.selectedSkills.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5" aria-label="Skills used for this response">
+                    <span className="text-[11px]" style={{ color: "var(--text-muted)" }}>Skills</span>
+                    {msg.selectedSkills.map((skill) => (
+                      <span key={skill.id} title={`${skill.source} skill`}
+                        className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px]"
+                        style={{ borderColor: "var(--border-subtle)", color: "var(--text-secondary)" }}>
+                        <Sparkle size={11} className="accent-text" aria-hidden="true" />
+                        {skill.name}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
                 {Array.isArray(msg.toolCalls) &&
                   msg.toolCalls.map((call) => (
                     <ToolCallCard
@@ -608,6 +622,15 @@ export default function ChatView({
                       __html: marked.parse(sanitizeAssistantMarkdown(msg.content)),
                     }}
                   />
+                )}
+                {msg.stopReason && i === messages.length - 1 && !busy && (
+                  <button type="button" className="gizmo-btn accent-soft mt-2 rounded-lg border px-3 py-1.5 text-[12px]"
+                    onClick={() => onQuickPrompt?.(
+                      "Continue the previous task from the current state. Inspect the completed tool actions and workspace as needed. " +
+                      "Avoid repeating completed changes, then finish and verify the remaining work."
+                    )}>
+                    Continue work
+                  </button>
                 )}
               </div>
             )}

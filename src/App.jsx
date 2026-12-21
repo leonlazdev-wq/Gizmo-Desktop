@@ -1,17 +1,27 @@
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { lazy, Suspense, useState, useEffect, useRef, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import Sidebar from "./components/Sidebar";
 import ModeHeader from "./components/ModeHeader";
 import ChatView from "./components/ChatView";
 import Composer from "./components/Composer";
-import StudioInspector from "./components/StudioInspector";
-import SkydivePanel from "./components/SkydivePanel";
-import GizmoHubPanel from "./components/GizmoHubPanel";
 import SkillsDrawer from "./components/SkillsDrawer";
 import SettingsModal from "./components/SettingsModal";
 import LoginModal from "./components/LoginModal";
 import CommandPalette from "./components/CommandPalette";
 import { VoiceWakeController } from "./lib/wakeword";
+
+const StudioInspector = lazy(() => import("./components/StudioInspector"));
+const SkydivePanel = lazy(() => import("./components/SkydivePanel"));
+const GizmoHubPanel = lazy(() => import("./components/GizmoHubPanel"));
+
+function PanelLoading() {
+  return (
+    <div role="status" className="flex flex-1 items-center justify-center p-4 text-sm"
+      style={{ color: "var(--text-muted)" }}>
+      Loading panel…
+    </div>
+  );
+}
 
 const MODE_ORDER = { code: 0, work: 1, hub: 2, skydive: 3 };
 
@@ -81,6 +91,7 @@ export default function App() {
   const [streamingTools, setStreamingTools] = useState([]);
   const [pendingToolApproval, setPendingToolApproval] = useState(null);
   const activeReqRef = useRef(null);
+  const selectedSkillsRef = useRef([]);
 
   // Modals / Drawers
   const [skillsOpen, setSkillsOpen] = useState(false);
@@ -326,6 +337,12 @@ export default function App() {
 
       if (evt.type === "round_start") {
         setStreamingText("");
+      } else if (evt.type === "skills_selected") {
+        selectedSkillsRef.current = Array.isArray(evt.skills) ? evt.skills : [];
+      } else if (evt.type === "skill_read" && evt.skill) {
+        if (!selectedSkillsRef.current.some((skill) => skill.id === evt.skill.id)) {
+          selectedSkillsRef.current = [...selectedSkillsRef.current, evt.skill];
+        }
       } else if (evt.type === "round_text") {
         setStreamingText(evt.text || "");
       } else if (evt.type === "thinking") {
@@ -479,6 +496,8 @@ export default function App() {
               thinking: evt.type === "done" ? evt.thinking || "" : "",
               error: evt.type === "error" ? evt.error : "",
               toolCalls: evt.toolCalls || [],
+              selectedSkills: selectedSkillsRef.current,
+              stopReason: evt.stopReason || null,
               provider: settings?.activeProvider,
               model: settings?.activeModel,
               effort: settings?.effort,
@@ -756,6 +775,7 @@ export default function App() {
 
     const requestId = `req-${Date.now()}`;
     activeReqRef.current = requestId;
+    selectedSkillsRef.current = [];
 
     const payload = {
       requestId,
@@ -873,19 +893,21 @@ export default function App() {
                 {...stageMotion}
                 className="flex flex-1 min-w-0 overflow-hidden"
               >
-                <SkydivePanel
-                  settings={settings}
-                  onSaveSettings={updateSettings}
-                  wakeListening={wakeListening}
-                  wakeAwake={wakeAwake}
-                  lastTranscript={lastTranscript}
-                  audioLevel={audioLevel}
-                  onToggleWake={() => toggleWake(false)}
-                  skydiveState={skydiveState}
-                  onStartSkydive={startSkydive}
-                  onStopSkydive={() => window.gizmo?.skydiveStop()}
-                  onApproveAction={(approved) => window.gizmo?.skydiveApprove(approved)}
-                />
+                <Suspense fallback={<PanelLoading />}>
+                  <SkydivePanel
+                    settings={settings}
+                    onSaveSettings={updateSettings}
+                    wakeListening={wakeListening}
+                    wakeAwake={wakeAwake}
+                    lastTranscript={lastTranscript}
+                    audioLevel={audioLevel}
+                    onToggleWake={() => toggleWake(false)}
+                    skydiveState={skydiveState}
+                    onStartSkydive={startSkydive}
+                    onStopSkydive={() => window.gizmo?.skydiveStop()}
+                    onApproveAction={(approved) => window.gizmo?.skydiveApprove(approved)}
+                  />
+                </Suspense>
               </motion.div>
             ) : mode === "hub" ? (
               <motion.div
@@ -893,7 +915,9 @@ export default function App() {
                 {...stageMotion}
                 className="flex flex-1 min-w-0 overflow-hidden"
               >
-                <GizmoHubPanel settings={settings} />
+                <Suspense fallback={<PanelLoading />}>
+                  <GizmoHubPanel settings={settings} />
+                </Suspense>
               </motion.div>
             ) : (
               <motion.div
@@ -1011,31 +1035,33 @@ export default function App() {
                       transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
                       className="hidden lg:flex shrink-0 overflow-hidden"
                     >
-                      <StudioInspector
-                        mode={inspectorMode}
-                        activeTab={inspectorTab}
-                        onTabChange={setInspectorTab}
-                        onClose={() => setInspectorOpen(false)}
-                        workspacePath={settings.workspacePath}
-                        onPickWorkspace={handlePickWorkspace}
-                        goalPlan={goalPlan}
-                        onUpdateGoalPlan={setGoalPlan}
-                        recentEdits={recentEdits}
-                        messages={activeSession?.messages || []}
-                        skills={skills}
-                        artifacts={artifacts}
-                        onOpenSkills={() => setSkillsOpen(true)}
-                        browserState={browserState}
-                        skydiveState={skydiveState}
-                        wakeListening={wakeListening}
-                        onToggleWake={() => toggleWake(false)}
-                        onStartSkydive={startSkydive}
-                        onStopSkydive={() => window.gizmo?.skydiveStop()}
-                        onApproveSkydive={(approved) =>
-                          window.gizmo?.skydiveApprove(approved)
-                        }
-                        onOpenExternal={(url) => window.gizmo?.openExternal?.(url)}
-                      />
+                      <Suspense fallback={<PanelLoading />}>
+                        <StudioInspector
+                          mode={inspectorMode}
+                          activeTab={inspectorTab}
+                          onTabChange={setInspectorTab}
+                          onClose={() => setInspectorOpen(false)}
+                          workspacePath={settings.workspacePath}
+                          onPickWorkspace={handlePickWorkspace}
+                          goalPlan={goalPlan}
+                          onUpdateGoalPlan={setGoalPlan}
+                          recentEdits={recentEdits}
+                          messages={activeSession?.messages || []}
+                          skills={skills}
+                          artifacts={artifacts}
+                          onOpenSkills={() => setSkillsOpen(true)}
+                          browserState={browserState}
+                          skydiveState={skydiveState}
+                          wakeListening={wakeListening}
+                          onToggleWake={() => toggleWake(false)}
+                          onStartSkydive={startSkydive}
+                          onStopSkydive={() => window.gizmo?.skydiveStop()}
+                          onApproveSkydive={(approved) =>
+                            window.gizmo?.skydiveApprove(approved)
+                          }
+                          onOpenExternal={(url) => window.gizmo?.openExternal?.(url)}
+                        />
+                      </Suspense>
                     </motion.div>
                   )}
                 </AnimatePresence>
