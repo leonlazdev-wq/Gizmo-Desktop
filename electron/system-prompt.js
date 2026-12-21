@@ -25,9 +25,9 @@ const EFFORT_GUIDANCE = {
 };
 
 const APPROVAL_GUIDANCE = {
-  suggest: "Suggest Mode — file edits, file writes, and shell commands require user approval before executing.",
-  auto_edit: "Auto-Edit Mode — file edits apply automatically; shell commands require user approval before executing.",
-  full_auto: "Full-Auto Mode — execute edits and commands autonomously, while still avoiding destructive or irreversible system actions.",
+  suggest: "Suggest Mode — call edit/write/shell tools directly; Gizmo Desktop automatically asks the user to approve before running.",
+  auto_edit: "Auto-Edit Mode — file edits apply automatically; call `run_command` directly and Gizmo Desktop automatically pops up a 1-click Approve button for the user.",
+  full_auto: "Full-Auto Mode — edits and shell commands execute autonomously without pausing (still avoid destructive/irreversible system actions).",
 };
 
 const BROWSER_TOOL_NAMES = new Set([
@@ -136,15 +136,19 @@ function formatToolManual(toolSpecs = []) {
 
   const header = [
     "## Tool Manual",
-    "When you need a tool, emit ONE single `<tool_call>` block with valid JSON:",
+    "Call tools using `<tool_call>` JSON blocks (you may emit multiple read-only calls in one turn):",
     "```xml",
     '<tool_call>{"tool":"tool_name","params":{...}}</tool_call>',
     "```",
+    "Examples:",
+    '- Read a file: `<tool_call>{"tool":"read_file","params":{"path":"package.json","start_line":1,"end_line":80}}</tool_call>`',
+    '- Edit code: `<tool_call>{"tool":"edit_file","params":{"path":"src/app.js","target":"old line","replacement":"new line"}}</tool_call>`',
+    '- Run a command/tests: `<tool_call>{"tool":"run_command","params":{"command":"npm test"}}</tool_call>`',
+    '- Test a live web UI: `<tool_call>{"tool":"browser_test_feature","params":{"url":"http://localhost:3000","check_console":true}}</tool_call>`',
     "Rules:",
-    "- Wait for the tool result before continuing; emit no `<tool_call>` when giving your final answer.",
-    "- Call ONLY tools explicitly listed below. Never hallucinate, rename, or assume missing tools.",
-    "- Never fabricate file contents, command outputs, test results, git diffs, browser results, or URLs.",
-    "- If a tool returns an error (such as a target mismatch hint), inspect the error details and self-correct.",
+    "- Wait for tool results before continuing; emit no `<tool_call>` when giving your final answer.",
+    "- Call ONLY tools listed below. Never fabricate file contents, command outputs, test results, git diffs, or browser results.",
+    "- If a tool returns an error (such as a target mismatch hint), inspect the hint and immediately self-correct.",
   ];
 
   if (!specs.length) {
@@ -248,12 +252,12 @@ function formatActiveSkills(activeSkills, mode = "code") {
 
   if (!selected.length) return "";
   const blocks = selected.map((s) => {
-    const body = String(s.prompt ?? s.instructions ?? "").trim().slice(0, 1400);
+    const body = String(s.prompt ?? s.instructions ?? "").trim().slice(0, 420);
     const meta = s.category ? ` (${s.category})` : "";
     const desc = s.description ? `${String(s.description).trim()}\n` : "";
     return `### ${s.name || s.id || "Skill"}${meta}\n${desc}${body}`.trim();
   });
-  return `## Active Skills\n${blocks.join("\n\n")}`.slice(0, 8000);
+  return `## Active Skills\n${blocks.join("\n\n")}`.slice(0, 2800);
 }
 
 function pickGoalToolName(toolSpecs = []) {
@@ -300,6 +304,32 @@ function buildSystemPrompt({
   }
 
   const sections = [identityLines.join("\n")];
+
+  // Unmistakable live-execution capability block right at the top so no model ever refuses to run tools
+  if (normalizedMode === "code") {
+    sections.push(
+      [
+        "## LIVE EXECUTION ACCESS (CRITICAL — READ FIRST)",
+        repoPath
+          ? `You ARE running locally on the user's machine inside Gizmo Desktop with LIVE access to \`${repoPath}\`.`
+          : "You ARE running locally on the user's machine inside Gizmo Desktop with live tool execution.",
+        "- You CAN directly read/search files (`read_file`, `grep_search`, `find_files`, `file_outline`), **edit code** (`edit_file`, `multi_edit`, `write_file`), **run real terminal commands & tests** (`run_command`), inspect git (`git_status`, `git_diff`, `git_log`), and **test live web apps in a real browser** (`browser_test_feature`).",
+        "- **NEVER** say \"I cannot run code\", \"I can't test live features\", \"I don't have access to the environment/filesystem/terminal\", or give hypothetical guesses when you can inspect, run, or edit directly.",
+        "- Always invoke tools directly — if the approval policy asks the user to confirm a command, Gizmo Desktop displays an inline Approve button automatically. Never skip calling `run_command` or `edit_file` because of approval policy.",
+      ].join("\n"),
+    );
+  } else {
+    sections.push(
+      [
+        "## LIVE EXECUTION ACCESS (CRITICAL — READ FIRST)",
+        "You ARE running locally inside Gizmo Desktop with live web research (`browser_research`, `web_search`, `fetch_url`), live browser testing (`browser_test_feature`, `agent_browser_run`), Work Canvas artifacts (`create_artifact`), memory, and optional Skydive desktop control.",
+        "- **NEVER** say you lack live web/browser access or cannot inspect live pages — call your tools directly.",
+      ].join("\n"),
+    );
+  }
+
+  // Dynamic tool manual placed near the top for maximum model attention
+  sections.push(formatToolManual(toolSpecs));
 
   // Mode-specific workflow
   if (normalizedMode === "code") {
@@ -373,9 +403,6 @@ function buildSystemPrompt({
       ].join("\n"),
     );
   }
-
-  // Dynamic tool manual
-  sections.push(formatToolManual(toolSpecs));
 
   // Optional repo snapshot (especially useful in Code Mode)
   const snapshotBlock = formatRepoSnapshot(repoSnapshot, repoPath);

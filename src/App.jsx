@@ -909,9 +909,10 @@ export default function App() {
                     streamingThinking={streamingThinking}
                     streamingTools={streamingTools}
                     pendingToolApproval={pendingToolApproval}
-                    onApproveTool={(approved) => {
+                    onApproveTool={async (approved, alwaysAllow = false) => {
                       setPendingToolApproval(null);
-                      window.gizmo?.approveChatTool(approved);
+                      const res = await window.gizmo?.approveChatTool(approved, alwaysAllow);
+                      if (res?.settings) setSettings(res.settings);
                     }}
                     onRevertFile={handleRevertFile}
                     onOpenInspectorTab={openInspectorTab}

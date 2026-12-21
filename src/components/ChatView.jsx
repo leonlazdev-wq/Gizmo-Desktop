@@ -650,7 +650,7 @@ export default function ChatView({
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => onApproveTool?.(false)}
+                      onClick={() => onApproveTool?.(false, false)}
                       className="gizmo-btn rounded-lg border px-3 py-1 text-[11.5px]"
                       style={{
                         borderColor: "var(--border-strong)",
@@ -662,10 +662,18 @@ export default function ChatView({
                     </button>
                     <button
                       type="button"
-                      onClick={() => onApproveTool?.(true)}
+                      onClick={() => onApproveTool?.(true, false)}
                       className="gizmo-btn rounded-lg accent-bg px-3 py-1 text-[11.5px] font-semibold hover:brightness-110"
                     >
                       Approve &amp; Run
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onApproveTool?.(true, true)}
+                      className="gizmo-btn rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1 text-[11.5px] font-medium text-emerald-300 hover:bg-emerald-500/25"
+                      title="Approve and switch to Full Auto so Gizmo can run commands without pausing"
+                    >
+                      Always Allow
                     </button>
                   </div>
                 </div>

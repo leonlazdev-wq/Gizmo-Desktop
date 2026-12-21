@@ -764,6 +764,22 @@ async function dispatchDesktopTool(
   }
 }
 
+/**
+ * Detects false "I can't run code / no access to environment" LLM disclaimers
+ * when the model actually HAS live workspace/shell/browser tools available.
+ */
+function looksLikeFalseCapabilityRefusal(text) {
+  const s = String(text || "");
+  if (!s.trim()) return false;
+  const patterns = [
+    /\b(?:i\s+)?(?:can(?:'t|not)|unable\s+to|do\s+not\s+have\s+(?:the\s+)?ability\s+to)\s+(?:run|execute|test|edit|modify|write|access|inspect)\s+(?:the\s+)?(?:code|files?|commands?|terminal|shell|tests?|live\s+features?|this\s+repo|local)/i,
+    /\bwithout\s+access\s+to\s+(?:the\s+)?(?:actual\s+|local\s+|live\s+)?(?:environment|filesystem|files?|terminal|shell|codebase|repo|machine)/i,
+    /\b(?:i\s+)?do(?:n't|\s+not)\s+have\s+(?:direct\s+|live\s+|local\s+)?access\s+to\s+(?:your\s+|the\s+)?(?:environment|filesystem|files?|terminal|shell|computer|machine|local)/i,
+    /\bas\s+an?\s+(?:ai|language\s+model)[^.\n]{0,60}(?:can(?:'t|not)|unable\s+to)\s+(?:run|execute|edit|modify|access)/i,
+  ];
+  return patterns.some((re) => re.test(s));
+}
+
 async function runAgentTurn({
   settings = {},
   mode = "code",
@@ -845,6 +861,8 @@ async function runAgentTurn({
   let allThinking = "";
   const toolCalls = [];
   const mutatingEditTools = new Set(["write_file", "edit_file", "multi_edit", "revert_file", "run_command"]);
+  let effectiveApprovalMode = approvalMode;
+  let refusalNudgeUsed = false;
 
   for (let round = 0; round < maxRounds; round++) {
     if (signal?.aborted) throw new Error("Cancelled");
@@ -874,6 +892,33 @@ async function runAgentTurn({
 
     const { calls, cleanText } = extractToolCalls(reply, toolSpecs);
     if (!calls.length) {
+      // Automatically catch and correct false "I can't run code / no environment access" refusals in Code Mode
+      if (
+        normalizedMode === "code" &&
+        workspacePath &&
+        !refusalNudgeUsed &&
+        round + 1 < maxRounds &&
+        looksLikeFalseCapabilityRefusal(cleanText || reply)
+      ) {
+        refusalNudgeUsed = true;
+        messages.push({ role: "assistant", content: reply });
+        messages.push({
+          role: "user",
+          content: [
+            `CORRECTION: You DO have live local access to this computer and repository (${workspacePath}) right now!`,
+            "Do NOT claim you cannot run code, edit files, or test live features.",
+            "Immediately call your real tools using `<tool_call>{\"tool\":\"...\",\"params\":{...}}</tool_call>` — e.g.:",
+            '- Read code: `<tool_call>{"tool":"read_file","params":{"path":"..."}}</tool_call>`',
+            '- Search code: `<tool_call>{"tool":"grep_search","params":{"query":"..."}}</tool_call>`',
+            '- Edit code: `<tool_call>{"tool":"edit_file","params":{"path":"...","target":"...","replacement":"..."}}</tool_call>`',
+            '- Run commands/tests: `<tool_call>{"tool":"run_command","params":{"command":"..."}}</tool_call>`',
+            '- Test web UIs: `<tool_call>{"tool":"browser_test_feature","params":{"url":"http://localhost:...","check_console":true}}</tool_call>`',
+            "Execute the needed tool(s) right now instead of speculating.",
+          ].join("\n"),
+        });
+        continue;
+      }
+
       sanitizer.flush();
       finalReply = cleanText || String(reply || "").trim();
       break;
@@ -902,13 +947,23 @@ async function runAgentTurn({
       const needsApproval =
         normalizedMode === "code" &&
         typeof requestApproval === "function" &&
-        ((approvalMode === "suggest" && mutatingEditTools.has(call.tool)) ||
-          (approvalMode === "auto_edit" && call.tool === "run_command"));
+        ((effectiveApprovalMode === "suggest" && mutatingEditTools.has(call.tool)) ||
+          (effectiveApprovalMode === "auto_edit" && call.tool === "run_command"));
 
       if (needsApproval) {
         entry.status = "awaiting_approval";
         onEvent?.({ type: "tool_approval_required", call: { ...entry } });
-        const approved = await requestApproval(entry);
+        const decision = await requestApproval(entry);
+        const approved =
+          decision === true ||
+          decision === "always" ||
+          Boolean(decision && typeof decision === "object" && decision.approved);
+        const alwaysAllow =
+          decision === "always" ||
+          Boolean(decision && typeof decision === "object" && decision.alwaysAllow);
+        if (approved && alwaysAllow) {
+          effectiveApprovalMode = "full_auto";
+        }
         if (!approved) {
           entry.status = "error";
           entry.durationMs = Date.now() - startedAt;
@@ -1020,6 +1075,7 @@ module.exports = {
   extractToolCalls,
   extractToolCall,
   createStreamSanitizer,
+  looksLikeFalseCapabilityRefusal,
   formatUserMessageWithAttachments,
   dispatchDesktopTool,
   runAgentTurn,

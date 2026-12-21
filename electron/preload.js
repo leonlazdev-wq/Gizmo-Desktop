@@ -26,7 +26,8 @@ contextBridge.exposeInMainWorld("gizmo", {
   sendChat: (payload) => ipcRenderer.invoke("chat:send", payload),
   agentRun: (payload) => ipcRenderer.invoke("agent:run", payload),
   runAgent: (payload) => ipcRenderer.invoke("agent:run", payload),
-  approveChatTool: (approved) => ipcRenderer.invoke("chat:approveTool", { approved }),
+  approveChatTool: (approved, alwaysAllow = false) =>
+    ipcRenderer.invoke("chat:approveTool", { approved, alwaysAllow }),
   abortChat: () => ipcRenderer.invoke("chat:abort"),
   onChatEvent: (fn) => subscribe("chat:event", fn),
   onAgentEvent: (fn) => subscribe("agent:event", fn),

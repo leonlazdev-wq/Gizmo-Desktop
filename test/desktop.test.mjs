@@ -21,6 +21,7 @@ const {
   extractToolCalls,
   extractToolCall,
   createStreamSanitizer,
+  looksLikeFalseCapabilityRefusal,
   dispatchDesktopTool,
   runAgentTurn,
 } = require("../electron/agent-loop");
@@ -1335,6 +1336,64 @@ test("runAgentTurn executes bare JSON tool calls end-to-end, suppresses raw JSON
     const noWs = await dispatchDesktopTool("list_files", { dir: "." }, { workspacePath: "" });
     assert.equal(noWs.ok, false);
     assert.match(noWs.error, /Open folder/i);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("agent-loop intercepts false 'cannot run code / no environment access' refusals and supports Always Allow for run_command + edit_file", async () => {
+  const exactRefusal =
+    "While I can't run the code or test live features without access to the actual environment, I can identify potential areas for improvement.";
+  assert.equal(looksLikeFalseCapabilityRefusal(exactRefusal), true);
+  assert.equal(looksLikeFalseCapabilityRefusal("I ran npm test and all 18 tests passed."), false);
+
+  const dir = makeTempDir();
+  try {
+    fs.writeFileSync(path.join(dir, "app.js"), "const msg = 'old';\nconsole.log(msg);\n");
+
+    let round = 0;
+    let approvalPrompts = 0;
+    const result = await runAgentTurn({
+      settings: { code: { approvalMode: "auto_edit" } },
+      mode: "code",
+      workspacePath: dir,
+      userMessage: "change msg to new and run node app.js twice",
+      requestApproval: async () => {
+        approvalPrompts++;
+        return { approved: true, alwaysAllow: true };
+      },
+      chatCompletionFn: async ({ messages }) => {
+        round++;
+        if (round === 1) {
+          return exactRefusal;
+        }
+        if (round === 2) {
+          const nudge = messages[messages.length - 1].content;
+          assert.match(nudge, /CORRECTION: You DO have live local access/i);
+          return '<tool_call>{"tool":"edit_file","params":{"path":"app.js","target":"\'old\'","replacement":"\'new\'"}}</tool_call>';
+        }
+        if (round === 3) {
+          return '<tool_call>{"tool":"run_command","params":{"command":"node app.js"}}</tool_call>';
+        }
+        if (round === 4) {
+          return '<tool_call>{"tool":"run_command","params":{"command":"node app.js"}}</tool_call>';
+        }
+        return "Edited app.js and ran node app.js twice (output: new).";
+      },
+    });
+
+    assert.equal(result.toolCalls.length, 3);
+    assert.equal(result.toolCalls[0].tool, "edit_file");
+    assert.equal(result.toolCalls[0].status, "done");
+    assert.equal(result.toolCalls[1].tool, "run_command");
+    assert.equal(result.toolCalls[1].status, "done");
+    assert.equal(result.toolCalls[1].result.result.stdout, "new");
+    assert.equal(result.toolCalls[2].tool, "run_command");
+    assert.equal(result.toolCalls[2].status, "done");
+    // Second run_command did NOT prompt again because first click returned alwaysAllow: true
+    assert.equal(approvalPrompts, 1);
+    assert.equal(fs.readFileSync(path.join(dir, "app.js"), "utf8"), "const msg = 'new';\nconsole.log(msg);\n");
+    assert.match(result.reply, /output: new/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

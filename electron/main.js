@@ -554,13 +554,16 @@ ipcMain.handle("context:captureScreen", async () => {
   }
 });
 
-ipcMain.handle("chat:approveTool", (_evt, { approved }) => {
+ipcMain.handle("chat:approveTool", (_evt, { approved, alwaysAllow = false } = {}) => {
+  if (approved && alwaysAllow) {
+    saveSettings({ code: { approvalMode: "full_auto" } });
+  }
   if (pendingToolApproval) {
     const p = pendingToolApproval;
     pendingToolApproval = null;
-    p.resolve(Boolean(approved));
+    p.resolve({ approved: Boolean(approved), alwaysAllow: Boolean(alwaysAllow) });
   }
-  return { ok: true };
+  return { ok: true, settings: approved && alwaysAllow ? loadPublicSettings() : undefined };
 });
 
 ipcMain.handle("chat:abort", () => {
