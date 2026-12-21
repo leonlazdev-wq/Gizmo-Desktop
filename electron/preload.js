@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld("gizmo", {
   discoverModels: (override) => ipcRenderer.invoke("models:discover", override),
   loginGizmo: (payload) => ipcRenderer.invoke("gizmo:login", payload),
   logoutGizmo: () => ipcRenderer.invoke("gizmo:logout"),
+  checkAuth: () => ipcRenderer.invoke("gizmo:checkAuth"),
   syncKeysToGizmoWeb: () => ipcRenderer.invoke("gizmo:syncKeys"),
 
   // Chat / Code / Work Agent

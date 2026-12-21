@@ -19,7 +19,14 @@ const { listSkills, createOrUpdateSkill, toggleSkill, deleteCustomSkill } = requ
 const { listFiles, readFile, writeFile, revertFile, gitInfo, gitDiff, runCommand } = require("./workspace-tools");
 const { addMemory, deleteLocalMemory, searchMemory, GIZMO_WEB_TOOL_DEFINITIONS } = require("./gizmo-tools");
 const { dispatchDesktopTool } = require("./agent-loop");
-const { loginGizmo, syncKeysToGizmoWeb, discoverModels, cleanBaseUrl, gizmoHeaders } = require("./provider-client");
+const {
+  loginGizmo,
+  checkGizmoAuth,
+  syncKeysToGizmoWeb,
+  discoverModels,
+  cleanBaseUrl,
+  gizmoHeaders,
+} = require("./provider-client");
 const { runAgentTurn } = require("./agent-loop");
 const { DesktopDriver } = require("./skydive/desktop-driver");
 const { SkydiveEngine } = require("./skydive/engine");
@@ -32,18 +39,23 @@ let pendingToolApproval = null;
 let skydiveEngine = null;
 let desktopDriver = null;
 
-// Single-instance lock + gizmo:// protocol support (for opening repos from Gizmo web)
+// Single-instance lock + quiet Linux Wayland GPU logging
+if (process.platform === "linux") {
+  app.commandLine.appendSwitch("log-level", "3");
+}
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
 }
 
-if (process.defaultApp) {
-  if (process.argv.length >= 2) {
-    app.setAsDefaultProtocolClient("gizmo", process.execPath, [path.resolve(process.argv[1])]);
+if (process.platform !== "linux" || app.isPackaged) {
+  if (process.defaultApp) {
+    if (process.argv.length >= 2) {
+      app.setAsDefaultProtocolClient("gizmo", process.execPath, [path.resolve(process.argv[1])]);
+    }
+  } else {
+    app.setAsDefaultProtocolClient("gizmo");
   }
-} else {
-  app.setAsDefaultProtocolClient("gizmo");
 }
 
 function handleDeepLink(rawUrl) {
@@ -58,8 +70,8 @@ function handleDeepLink(rawUrl) {
     if (server) patch.gizmoServerUrl = server;
     if (mode && ["code", "work", "agent", "skydive"].includes(mode)) patch.mode = mode;
     if (Object.keys(patch).length) {
-      const updated = saveSettings(patch);
-      mainWindow?.webContents.send("gizmo:deeplink", { repo, server, mode, settings: updated });
+      saveSettings(patch);
+      mainWindow?.webContents.send("gizmo:deeplink", { repo, server, mode, settings: loadPublicSettings() });
     }
     if (mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore();
@@ -192,8 +204,8 @@ function createTray() {
       mainWindow.show();
       mainWindow.focus();
       if (mode) {
-        const updated = saveSettings({ mode });
-        mainWindow.webContents.send("gizmo:deeplink", { mode, settings: updated });
+        saveSettings({ mode });
+        mainWindow.webContents.send("gizmo:deeplink", { mode, settings: loadPublicSettings() });
       }
     };
     const menu = Menu.buildFromTemplate([
@@ -299,7 +311,20 @@ ipcMain.handle("sessions:save", (_evt, sessions) => saveSessions(sessions));
 
 ipcMain.handle("models:discover", async (_evt, overrideSettings) => {
   const settings = overrideSettings ? { ...loadSettings(), ...overrideSettings } : loadSettings();
-  return discoverModels(settings);
+  const discovered = await discoverModels(settings);
+  if (
+    !overrideSettings &&
+    discovered?.auth?.authenticated &&
+    discovered.auth.role &&
+    (discovered.auth.role !== settings.gizmoRole ||
+      (discovered.auth.username && discovered.auth.username !== settings.gizmoUsername))
+  ) {
+    saveSettings({
+      gizmoUsername: discovered.auth.username || settings.gizmoUsername,
+      gizmoRole: discovered.auth.role,
+    });
+  }
+  return discovered;
 });
 
 ipcMain.handle("gizmo:login", async (_evt, { serverUrl, username, password }) => {
@@ -308,13 +333,38 @@ ipcMain.handle("gizmo:login", async (_evt, { serverUrl, username, password }) =>
     gizmoServerUrl: cleanBaseUrl(serverUrl),
     gizmoToken: res.token,
     gizmoUsername: res.username,
+    gizmoRole: res.role,
   });
   return { username: res.username, role: res.role, settings: loadPublicSettings() };
 });
 
 ipcMain.handle("gizmo:logout", () => {
-  saveSettings({ gizmoToken: "__CLEAR__", gizmoUsername: "" });
+  saveSettings({ gizmoToken: "__CLEAR__", gizmoUsername: "", gizmoRole: "" });
   return loadPublicSettings();
+});
+
+ipcMain.handle("gizmo:checkAuth", async () => {
+  const settings = loadSettings();
+  const auth = await checkGizmoAuth(settings);
+  if (auth.authenticated) {
+    saveSettings({
+      gizmoUsername: auth.username,
+      gizmoRole: auth.role,
+    });
+  } else if (auth.serverOnline && auth.expired) {
+    saveSettings({
+      gizmoToken: "__CLEAR__",
+      gizmoUsername: "",
+      gizmoRole: "",
+    });
+  }
+  return {
+    authenticated: auth.authenticated,
+    username: auth.username,
+    role: auth.role,
+    serverOnline: auth.serverOnline,
+    settings: loadPublicSettings(),
+  };
 });
 
 ipcMain.handle("gizmo:syncKeys", async () => {

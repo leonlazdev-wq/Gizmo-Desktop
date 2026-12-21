@@ -9,6 +9,10 @@ import {
   ArrowsClockwise,
   Eye,
   Cpu,
+  SignIn,
+  Check,
+  Key,
+  ShieldCheck,
 } from "@phosphor-icons/react";
 
 const EFFORTS = [
@@ -37,6 +41,8 @@ export default function Composer({
   onStop,
   busy,
   modelGroups,
+  authRequired,
+  authState,
   activeProvider,
   activeModel,
   onSelectModel,
@@ -48,11 +54,14 @@ export default function Composer({
   activeSkillsCount,
   onOpenSkills,
   onOpenSettings,
+  onOpenLogin,
   wakeListening,
   audioLevel,
   onToggleWake,
+  reducedMotion,
 }) {
   const [modelOpen, setModelOpen] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const dropdownRef = useRef(null);
   const textareaRef = useRef(null);
 
@@ -62,9 +71,20 @@ export default function Composer({
         setModelOpen(false);
       }
     };
+    const onKey = (e) => {
+      if (e.key === "Escape") setModelOpen(false);
+    };
     window.addEventListener("mousedown", close);
-    return () => window.removeEventListener("mousedown", close);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", close);
+      window.removeEventListener("keydown", onKey);
+    };
   }, []);
+
+  const isSignedIn = Boolean(authState?.authenticated);
+  const isAdmin = String(authState?.role || "").toLowerCase() === "admin";
+  const showSignInBanner = !isSignedIn || Boolean(authRequired);
 
   const currentModelObj = (modelGroups || [])
     .flatMap((g) => g.models || [])
@@ -72,7 +92,11 @@ export default function Composer({
 
   const modelLabel =
     currentModelObj?.label ||
-    (activeModel === "auto" ? "Gizmo Auto" : activeModel || "Select model");
+    (activeModel === "auto"
+      ? isSignedIn
+        ? "Gizmo Auto"
+        : "Select model"
+      : activeModel || "Select model");
 
   const handleKeyDown = (e) => {
     if (e.key === "Enter" && !e.shiftKey) {
@@ -81,31 +105,55 @@ export default function Composer({
     }
   };
 
+  const handleRefresh = async () => {
+    if (!onRefreshModels || refreshing) return;
+    setRefreshing(true);
+    try {
+      await onRefreshModels();
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
   const placeholder =
     mode === "code"
-      ? "Ask Gizmo to inspect files, edit code, or type /goal, /plan, /review, /test..."
-      : "Ask Gizmo to research, draft, create artifacts, or type /goal, /research, /skydive...";
+      ? "Ask Gizmo to edit code, inspect files, or type /plan, /review, /test..."
+      : "Ask Gizmo to research, draft documents, create artifacts, or type /goal...";
 
-  const slashQuery = value.startsWith("/") && !value.includes(" ") ? value.toLowerCase() : null;
+  const slashQuery =
+    value.startsWith("/") && !value.includes(" ") ? value.toLowerCase() : null;
   const slashMatches =
     slashQuery !== null
-      ? SLASH_COMMANDS.filter((s) => s.cmd.trim().toLowerCase().startsWith(slashQuery))
+      ? SLASH_COMMANDS.filter((s) =>
+          s.cmd.trim().toLowerCase().startsWith(slashQuery),
+        )
       : [];
 
   return (
-    <div className="px-5 pb-5 pt-2">
-      <div className="relative mx-auto max-w-4xl rounded-2xl border border-white/[0.1] bg-[#121318] shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_12px_40px_rgba(0,0,0,0.45)] transition focus-within:border-white/[0.18]">
+    <div className="px-6 pb-5 pt-2">
+      <div
+        className="relative mx-auto max-w-3xl rounded-2xl border transition-colors"
+        style={{
+          backgroundColor: "var(--bg-elevated)",
+          borderColor: "var(--border-subtle)",
+          boxShadow: "var(--inner-highlight), var(--shadow-elevated)",
+        }}
+      >
         {/* Slash Commands Autocomplete Popover */}
         <AnimatePresence>
           {slashMatches.length > 0 && (
             <motion.div
-              initial={{ opacity: 0, y: 6, scale: 0.98 }}
+              initial={reducedMotion ? false : { opacity: 0, y: 6, scale: 0.97 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 4, scale: 0.98 }}
+              exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 4, scale: 0.97 }}
               transition={{ duration: 0.14, ease: [0.23, 1, 0.32, 1] }}
-              className="absolute bottom-full left-3 right-3 z-40 mb-2 overflow-hidden rounded-xl border border-white/[0.1] bg-[#14161d] p-1.5 shadow-2xl"
+              style={{ transformOrigin: "bottom center" }}
+              className="gizmo-popover absolute bottom-full left-2 right-2 z-40 mb-2 overflow-hidden rounded-xl p-1.5"
             >
-              <div className="px-2.5 py-1 text-[10px] font-mono uppercase tracking-wider text-zinc-500">
+              <div
+                className="px-2.5 py-1 text-[10px] font-mono uppercase tracking-wider"
+                style={{ color: "var(--text-faint)" }}
+              >
                 Slash Commands
               </div>
               {slashMatches.map((item) => (
@@ -116,16 +164,24 @@ export default function Composer({
                     onChange(item.cmd);
                     textareaRef.current?.focus();
                   }}
-                  className="flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left text-[12px] hover:bg-white/[0.06] transition"
+                  className="gizmo-row-hover flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left text-[12px]"
                 >
-                  <span className="font-mono font-semibold accent-text">{item.cmd.trim()}</span>
-                  <span className="truncate text-zinc-400">{item.desc}</span>
+                  <span className="font-mono font-semibold accent-text">
+                    {item.cmd.trim()}
+                  </span>
+                  <span
+                    className="truncate"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    {item.desc}
+                  </span>
                 </button>
               ))}
             </motion.div>
           )}
         </AnimatePresence>
-        {/* Textarea */}
+
+        {/* Prompt Input */}
         <textarea
           ref={textareaRef}
           rows={2}
@@ -133,103 +189,234 @@ export default function Composer({
           onChange={(e) => onChange(e.target.value)}
           onKeyDown={handleKeyDown}
           placeholder={placeholder}
-          className="w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-[14px] leading-relaxed text-zinc-100 placeholder:text-zinc-500 focus:outline-none max-h-48"
+          className="w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-[14px] leading-relaxed focus:outline-none max-h-44"
+          style={{ color: "var(--text-main)" }}
         />
 
         {/* Controls Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] px-3 py-2">
-          <div className="flex flex-wrap items-center gap-2">
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 border-t px-3 py-2"
+          style={{ borderColor: "var(--border-subtle)" }}
+        >
+          <div className="flex flex-wrap items-center gap-1.5">
             {/* Model Picker */}
             <div className="relative" ref={dropdownRef}>
               <button
                 type="button"
                 onClick={() => setModelOpen((o) => !o)}
-                className="flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-1.5 text-[12px] font-medium text-zinc-200 transition hover:bg-white/[0.07] active:scale-[0.98]"
+                className="gizmo-btn flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[12px] font-medium"
+                style={{
+                  borderColor: modelOpen
+                    ? "var(--accent-border)"
+                    : "var(--border-subtle)",
+                  backgroundColor: "var(--surface-subtle)",
+                  color: "var(--text-main)",
+                }}
               >
-                <Cpu size={14} className="accent-text" />
-                <span className="max-w-[190px] truncate">{modelLabel}</span>
-                <CaretDown size={12} className="text-zinc-500" />
+                <Cpu size={13} className="accent-text shrink-0" />
+                <span className="max-w-[185px] truncate">{modelLabel}</span>
+                <CaretDown
+                  size={11}
+                  style={{ color: "var(--text-muted)" }}
+                  className={`transition-transform duration-150 ${modelOpen ? "rotate-180" : ""}`}
+                />
               </button>
 
               <AnimatePresence>
                 {modelOpen && (
                   <motion.div
-                    initial={{ opacity: 0, y: 6, scale: 0.98 }}
+                    initial={reducedMotion ? false : { opacity: 0, y: 6, scale: 0.96 }}
                     animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: 6, scale: 0.98 }}
+                    exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 4, scale: 0.96 }}
                     transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
-                    className="absolute bottom-full left-0 z-40 mb-2 w-80 max-h-80 overflow-y-auto rounded-xl border border-white/[0.1] bg-[#14161c] p-1.5 shadow-2xl"
+                    style={{ transformOrigin: "bottom left" }}
+                    className="gizmo-popover absolute bottom-full left-0 z-40 mb-2 flex w-[340px] max-h-[300px] flex-col overflow-hidden rounded-xl"
                   >
-                    <div className="flex items-center justify-between px-2.5 py-1.5 border-b border-white/[0.06]">
-                      <span className="text-[11px] font-mono uppercase tracking-wider text-zinc-400">
-                        Models & Local Runtimes
-                      </span>
+                    {/* Dropdown Header */}
+                    <div
+                      className="flex items-center justify-between border-b px-3 py-2 shrink-0"
+                      style={{ borderColor: "var(--border-subtle)" }}
+                    >
+                      <div className="flex items-center gap-2">
+                        <span
+                          className="text-[10.5px] font-mono uppercase tracking-wider"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          Models
+                        </span>
+                        {isSignedIn && (
+                          <span className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[9.5px] accent-soft border">
+                            {isAdmin && <ShieldCheck size={10} weight="fill" />}
+                            {isAdmin ? "Admin" : "User"}
+                          </span>
+                        )}
+                      </div>
                       <button
                         type="button"
-                        onClick={() => onRefreshModels?.()}
-                        className="rounded p-1 text-zinc-400 hover:bg-white/[0.07] hover:text-white"
-                        title="Refresh available models"
+                        onClick={handleRefresh}
+                        className="gizmo-btn rounded p-1"
+                        style={{ color: "var(--text-muted)" }}
+                        title="Refresh models"
                       >
-                        <ArrowsClockwise size={13} />
+                        <ArrowsClockwise
+                          size={13}
+                          className={refreshing ? "animate-spin accent-text" : ""}
+                        />
                       </button>
                     </div>
-                    {(modelGroups || []).map((group) => (
-                      <div key={group.id} className="py-1">
-                        <div className="flex items-center justify-between px-2.5 py-1 text-[10.5px] font-mono text-zinc-500">
-                          <span>{group.label}</span>
-                          <span className={group.online ? "text-emerald-400" : "text-zinc-600"}>
-                            {group.online ? "Online" : "Offline"}
-                          </span>
-                        </div>
-                        {group.needsModelId && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setModelOpen(false);
-                              onOpenSettings?.();
-                            }}
-                            className="w-full rounded-lg px-2.5 py-1.5 text-left text-[11.5px] text-amber-300/90 hover:bg-white/[0.05]"
-                          >
-                            + Add your Model ID in Settings → API Keys
-                          </button>
-                        )}
-                        {(group.models || []).map((m) => {
-                          const selected =
-                            m.provider === activeProvider && m.id === activeModel;
-                          return (
-                            <button
-                              key={`${m.provider}:${m.id}`}
-                              type="button"
-                              onClick={() => {
-                                onSelectModel(m.provider, m.id);
-                                setModelOpen(false);
-                              }}
-                              className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] transition ${
-                                selected
-                                  ? "accent-soft border"
-                                  : "text-zinc-300 hover:bg-white/[0.06]"
-                              }`}
+
+                    {/* Scrollable Model Groups */}
+                    <div className="flex-1 overflow-y-auto p-1.5 space-y-1.5">
+                      {/* Inline Sign-In Prompt when signed out */}
+                      {showSignInBanner && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setModelOpen(false);
+                            onOpenLogin?.();
+                          }}
+                          className="gizmo-btn flex w-full items-center gap-2.5 rounded-lg border accent-soft px-2.5 py-2 text-left"
+                        >
+                          <SignIn size={15} weight="bold" className="shrink-0" />
+                          <div className="min-w-0 flex-1">
+                            <div className="text-[12px] font-semibold leading-tight">
+                              Sign in to unlock Gizmo models
+                            </div>
+                            <div
+                              className="text-[10.5px] truncate opacity-80"
                             >
-                              <span className="truncate">{m.label}</span>
-                              {m.vision && (
-                                <Eye
-                                  size={13}
-                                  className="shrink-0 text-zinc-400"
-                                  title="Vision capable (supports Skydive)"
-                                />
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    ))}
+                              Home PC Qwen/Muse, NIM Free Tier &amp; account keys
+                            </div>
+                          </div>
+                        </button>
+                      )}
+
+                      {(modelGroups || []).length === 0 ? (
+                        <div
+                          className="px-3 py-5 text-center text-[12px]"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          No local or API models detected yet.
+                        </div>
+                      ) : (
+                        (modelGroups || []).map((group) => (
+                          <div key={group.id} className="space-y-0.5">
+                            <div
+                              className="flex items-center justify-between gap-2 px-2 py-1 text-[10px] font-mono uppercase tracking-wider"
+                              style={{ color: "var(--text-faint)" }}
+                            >
+                              <span className="flex items-center gap-1.5 min-w-0">
+                                {group.adminOnly && (
+                                  <ShieldCheck
+                                    size={11}
+                                    weight="fill"
+                                    className="accent-text shrink-0"
+                                  />
+                                )}
+                                <span className="truncate">{group.label}</span>
+                              </span>
+                              <span
+                                className={
+                                  group.online ? "text-emerald-400 shrink-0" : "text-slate-500 shrink-0"
+                                }
+                              >
+                                {group.online ? "Online" : "Offline"}
+                              </span>
+                            </div>
+
+                            {group.needsModelId && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setModelOpen(false);
+                                  onOpenSettings?.();
+                                }}
+                                className="gizmo-row-hover w-full rounded-lg px-2.5 py-1.5 text-left text-[11.5px] text-amber-400"
+                              >
+                                + Add Model ID in Settings
+                              </button>
+                            )}
+
+                            {(group.models || []).map((m) => {
+                              const selected =
+                                m.provider === activeProvider && m.id === activeModel;
+                              return (
+                                <button
+                                  key={`${m.provider}:${m.id}`}
+                                  type="button"
+                                  onClick={() => {
+                                    onSelectModel(m.provider, m.id);
+                                    setModelOpen(false);
+                                  }}
+                                  className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] ${
+                                    selected
+                                      ? "accent-soft border"
+                                      : "gizmo-row-hover"
+                                  }`}
+                                  style={
+                                    selected
+                                      ? undefined
+                                      : { color: "var(--text-secondary)" }
+                                  }
+                                >
+                                  <span className="flex items-center gap-1.5 truncate flex-1 min-w-0">
+                                    {m.loaded && (
+                                      <span
+                                        className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400"
+                                        title="Currently loaded in GPU memory"
+                                      />
+                                    )}
+                                    <span className="truncate">{m.label}</span>
+                                  </span>
+                                  <span className="flex items-center gap-1.5 shrink-0">
+                                    {m.vision && (
+                                      <Eye
+                                        size={12}
+                                        style={{ color: "var(--text-muted)" }}
+                                        title="Vision capable"
+                                      />
+                                    )}
+                                    {selected && <Check size={12} weight="bold" />}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        ))
+                      )}
+                    </div>
+
+                    {/* Compact Footer */}
+                    <div
+                      className="flex items-center justify-between border-t px-2.5 py-1.5 shrink-0"
+                      style={{ borderColor: "var(--border-subtle)" }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setModelOpen(false);
+                          onOpenSettings?.();
+                        }}
+                        className="gizmo-row-hover flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px]"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        <Key size={12} className="accent-text" />
+                        <span>Manage API Keys &amp; Local Runtimes</span>
+                      </button>
+                    </div>
                   </motion.div>
                 )}
               </AnimatePresence>
             </div>
 
             {/* Effort Segmented Control */}
-            <div className="flex items-center rounded-lg border border-white/[0.08] bg-black/30 p-0.5">
+            <div
+              className="flex items-center rounded-lg border p-0.5"
+              style={{
+                borderColor: "var(--border-subtle)",
+                backgroundColor: "var(--bg-input)",
+              }}
+            >
               {EFFORTS.map((e) => {
                 const active = effort === e.id;
                 return (
@@ -237,15 +424,21 @@ export default function Composer({
                     key={e.id}
                     type="button"
                     onClick={() => onChangeEffort(e.id)}
-                    className={`relative rounded-md px-2 py-1 text-[11px] font-medium transition ${
-                      active ? "text-zinc-50" : "text-zinc-500 hover:text-zinc-300"
-                    }`}
+                    className="relative rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors"
+                    style={{
+                      color: active ? "var(--text-main)" : "var(--text-muted)",
+                    }}
                   >
                     {active && (
                       <motion.div
                         layoutId="composer-effort-pill"
-                        transition={{ type: "spring", stiffness: 450, damping: 35 }}
-                        className="absolute inset-0 rounded-md bg-white/[0.1]"
+                        transition={
+                          reducedMotion
+                            ? { duration: 0 }
+                            : { type: "spring", stiffness: 460, damping: 36 }
+                        }
+                        className="absolute inset-0 rounded-md"
+                        style={{ backgroundColor: "var(--surface-active)" }}
                       />
                     )}
                     <span className="relative z-10">{e.label}</span>
@@ -254,13 +447,13 @@ export default function Composer({
               })}
             </div>
 
-            {/* Codex Approval Mode Selector (Code Mode) */}
+            {/* Code Approval Policy (Code Mode only) */}
             {mode === "code" && onChangeApprovalMode && (
               <select
                 value={approvalMode || "auto_edit"}
                 onChange={(e) => onChangeApprovalMode(e.target.value)}
-                title="Codex approval policy for file edits & shell commands"
-                className="rounded-lg border border-white/[0.08] bg-black/40 px-2 py-1.5 text-[11px] font-mono text-zinc-300 focus:border-white/[0.2] focus:outline-none"
+                title="Approval policy for file edits & shell commands"
+                className="gizmo-input rounded-lg px-2 py-1 text-[11px] font-mono"
               >
                 <option value="suggest">Suggest</option>
                 <option value="auto_edit">Auto Edit</option>
@@ -268,28 +461,52 @@ export default function Composer({
               </select>
             )}
 
-            {/* Active Skills Chip */}
+            {/* Single Skills Trigger */}
             <button
               type="button"
               onClick={onOpenSkills}
-              className="flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.02] px-2.5 py-1.5 text-[11.5px] text-zinc-400 transition hover:bg-white/[0.06] hover:text-zinc-200 active:scale-[0.98]"
+              title="Manage active Skills"
+              className="gizmo-btn flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11.5px]"
+              style={{
+                borderColor: "var(--border-subtle)",
+                backgroundColor: "var(--surface-subtle)",
+                color: "var(--text-muted)",
+              }}
             >
-              <Sparkle size={13} className="accent-text" />
-              <span>{activeSkillsCount} Skills</span>
+              <Sparkle size={12} className="accent-text" />
+              <span>Skills</span>
+              {activeSkillsCount > 0 && (
+                <span
+                  className="rounded px-1 font-mono text-[10px]"
+                  style={{
+                    backgroundColor: "var(--surface-active)",
+                    color: "var(--text-secondary)",
+                  }}
+                >
+                  {activeSkillsCount}
+                </span>
+              )}
             </button>
           </div>
 
-          <div className="flex items-center gap-2">
-            {/* Voice / Hey Gizmo trigger */}
+          {/* Right Controls: Single Mic + Send/Stop */}
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={onToggleWake}
-              title='Toggle "Hey Gizmo" voice listening'
-              className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[12px] transition active:scale-[0.96] ${
-                wakeListening
-                  ? "accent-soft"
-                  : "border-white/[0.08] bg-white/[0.02] text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-200"
+              title='Voice "Hey Gizmo" (Ctrl+Shift+G)'
+              className={`gizmo-btn flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[12px] ${
+                wakeListening ? "accent-soft" : ""
               }`}
+              style={
+                wakeListening
+                  ? undefined
+                  : {
+                      borderColor: "var(--border-subtle)",
+                      backgroundColor: "var(--surface-subtle)",
+                      color: "var(--text-muted)",
+                    }
+              }
             >
               <Microphone size={14} weight={wakeListening ? "fill" : "regular"} />
               {wakeListening && (
@@ -298,21 +515,22 @@ export default function Composer({
                     <span
                       key={idx}
                       className="w-0.5 rounded-full accent-bg transition-all duration-75"
-                      style={{ height: `${Math.max(3, Math.min(12, audioLevel * 12 * mul + 3))}px` }}
+                      style={{
+                        height: `${Math.max(3, Math.min(12, audioLevel * 12 * mul + 3))}px`,
+                      }}
                     />
                   ))}
                 </div>
               )}
             </button>
 
-            {/* Send / Stop */}
             {busy ? (
               <button
                 type="button"
                 onClick={onStop}
-                className="flex items-center gap-1.5 rounded-lg bg-rose-500/20 border border-rose-500/40 px-3 py-1.5 text-[12.5px] font-medium text-rose-200 transition hover:bg-rose-500/30 active:scale-[0.97]"
+                className="gizmo-btn flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-[12px] font-medium text-rose-300 hover:bg-rose-500/25"
               >
-                <Stop size={14} weight="fill" />
+                <Stop size={13} weight="fill" />
                 <span>Stop</span>
               </button>
             ) : (
@@ -320,9 +538,9 @@ export default function Composer({
                 type="button"
                 onClick={onSend}
                 disabled={!value.trim()}
-                className="flex items-center gap-1.5 rounded-lg accent-bg px-3.5 py-1.5 text-[12.5px] font-semibold text-zinc-950 transition hover:brightness-110 disabled:opacity-35 disabled:cursor-not-allowed active:scale-[0.97]"
+                className="gizmo-btn flex items-center gap-1.5 rounded-lg accent-bg px-3.5 py-1.5 text-[12px] font-semibold hover:brightness-110 disabled:opacity-35 disabled:cursor-not-allowed"
               >
-                <PaperPlaneTilt size={14} weight="fill" />
+                <PaperPlaneTilt size={13} weight="fill" />
                 <span>Send</span>
               </button>
             )}

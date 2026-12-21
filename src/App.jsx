@@ -11,6 +11,7 @@ import SkydivePanel from "./components/SkydivePanel";
 import GizmoHubPanel from "./components/GizmoHubPanel";
 import SkillsModal from "./components/SkillsModal";
 import SettingsModal from "./components/SettingsModal";
+import LoginModal from "./components/LoginModal";
 import CommandPalette from "./components/CommandPalette";
 import { VoiceWakeController } from "./lib/wakeword";
 
@@ -33,11 +34,19 @@ export default function App() {
   const [skills, setSkills] = useState([]);
   const [modelGroups, setModelGroups] = useState([]);
   const [modelStatus, setModelStatus] = useState({});
+  const [authRequired, setAuthRequired] = useState(false);
+  const [authState, setAuthState] = useState({
+    authenticated: false,
+    username: "",
+    role: "",
+    serverOnline: false,
+  });
   const [gitInfo, setGitInfo] = useState(null);
-  const [inspectorOpen, setInspectorOpen] = useState(true);
+  // Right Studio Inspector defaults to CLOSED so the main workspace breathes cleanly
+  const [inspectorOpen, setInspectorOpen] = useState(false);
   const [transitionDir, setTransitionDir] = useState(1);
 
-  // Live Goals, Artifacts & Recent Edits (Antigravity / Codex studio state)
+  // Live Goals, Artifacts & Recent Edits
   const [goalPlan, setGoalPlan] = useState(null);
   const [artifacts, setArtifacts] = useState([]);
   const [recentEdits, setRecentEdits] = useState([]);
@@ -53,6 +62,7 @@ export default function App() {
   // Modals
   const [skillsOpen, setSkillsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [loginOpen, setLoginOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
 
   // Voice "Hey Gizmo" & Skydive state
@@ -74,10 +84,13 @@ export default function App() {
   const mode = settings?.mode || "code";
   const reducedMotion = settings?.appearance?.motion === "reduced";
 
+  // Apply Theme & Accent to <html>
   useEffect(() => {
-    const accent = settings?.appearance?.accent || "emerald";
+    const theme = settings?.appearance?.theme || "gizmo";
+    const accent = settings?.appearance?.accent || "cyan";
+    document.documentElement.setAttribute("data-theme", theme);
     document.documentElement.setAttribute("data-accent", accent);
-  }, [settings?.appearance?.accent]);
+  }, [settings?.appearance?.theme, settings?.appearance?.accent]);
 
   const refreshModels = useCallback(async () => {
     if (!window.gizmo) return;
@@ -85,7 +98,54 @@ export default function App() {
     if (res) {
       setModelGroups(res.groups || []);
       setModelStatus(res.status || {});
+      setAuthRequired(Boolean(res.authRequired));
+      if (res.auth) {
+        setAuthState((prev) => ({
+          authenticated: Boolean(res.auth.authenticated),
+          username: res.auth.username || "",
+          role: res.auth.role || "",
+          serverOnline:
+            typeof res.auth.serverOnline === "boolean"
+              ? res.auth.serverOnline
+              : prev.serverOnline,
+        }));
+      }
     }
+    return res;
+  }, []);
+
+  const refreshAuth = useCallback(async () => {
+    if (!window.gizmo) return null;
+    if (typeof window.gizmo.checkAuth === "function") {
+      try {
+        const res = await window.gizmo.checkAuth();
+        if (res) {
+          setAuthState({
+            authenticated: Boolean(res.authenticated),
+            username: res.username || "",
+            role: res.role || "",
+            serverOnline: Boolean(res.serverOnline),
+          });
+          if (res.settings) {
+            setSettings(res.settings);
+          } else {
+            setSettings((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    gizmoUsername: res.authenticated ? res.username || prev.gizmoUsername : "",
+                    gizmoRole: res.authenticated ? res.role || prev.gizmoRole : "",
+                  }
+                : prev,
+            );
+          }
+          return res;
+        }
+      } catch {
+        // Fall through gracefully
+      }
+    }
+    return null;
   }, []);
 
   useEffect(() => {
@@ -98,6 +158,12 @@ export default function App() {
       ]);
       setSettings(s);
       setSkills(sk || []);
+      setAuthState({
+        authenticated: Boolean(s?.secrets?.gizmoToken?.configured),
+        username: s?.gizmoUsername || "",
+        role: s?.gizmoRole || "",
+        serverOnline: false,
+      });
       if (sess && sess.length > 0) {
         setSessions(sess);
         setActiveSessionId(sess[0].id);
@@ -106,9 +172,10 @@ export default function App() {
         setSessions([fresh]);
         setActiveSessionId(fresh.id);
       }
-      refreshModels();
+      await refreshAuth();
+      await refreshModels();
     })();
-  }, [refreshModels]);
+  }, [refreshAuth, refreshModels]);
 
   useEffect(() => {
     if (settings?.workspacePath && window.gizmo) {
@@ -130,6 +197,37 @@ export default function App() {
     return updated;
   }, []);
 
+  const handleLoginGizmo = useCallback(
+    async (serverUrl, username, password) => {
+      const res = await window.gizmo.loginGizmo({ serverUrl, username, password });
+      if (res?.settings) {
+        setSettings(res.settings);
+      }
+      setAuthState({
+        authenticated: true,
+        username: res?.username || res?.settings?.gizmoUsername || username,
+        role: res?.role || res?.settings?.gizmoRole || "user",
+        serverOnline: true,
+      });
+      await refreshModels();
+      return res;
+    },
+    [refreshModels],
+  );
+
+  const handleLogoutGizmo = useCallback(async () => {
+    const updated = await window.gizmo.logoutGizmo();
+    if (updated) setSettings(updated);
+    setAuthState({
+      authenticated: false,
+      username: "",
+      role: "",
+      serverOnline: false,
+    });
+    await refreshModels();
+    return updated;
+  }, [refreshModels]);
+
   const switchMode = useCallback(
     (nextMode) => {
       const prevIdx = MODE_ORDER[mode] ?? 0;
@@ -140,7 +238,7 @@ export default function App() {
     [mode, updateSettings],
   );
 
-  // Chat streaming events (tokens, tool calls, live goal plans, artifacts, diffs)
+  // Chat streaming events (auto-opens Studio inspector on goal plans, diffs, or artifacts)
   useEffect(() => {
     if (!window.gizmo) return;
     return window.gizmo.onChatEvent((evt) => {
@@ -149,8 +247,10 @@ export default function App() {
         setStreamingText((prev) => prev + (evt.token || ""));
       } else if (evt.type === "goal_plan" && evt.plan) {
         setGoalPlan(evt.plan);
+        setInspectorOpen(true);
       } else if (evt.type === "artifact" && evt.artifact) {
         setArtifacts((prev) => [evt.artifact, ...prev.slice(0, 19)]);
+        setInspectorOpen(true);
       } else if (evt.type === "tool_approval_required") {
         setPendingToolApproval(evt.call);
       } else if (evt.type === "tool_start") {
@@ -163,13 +263,15 @@ export default function App() {
         );
         if (
           evt.call?.status === "done" &&
-          ["edit_file", "write_file"].includes(evt.call.tool) &&
+          (["edit_file", "write_file"].includes(evt.call.tool) ||
+            Boolean(evt.call?.result?.result?.diff)) &&
           evt.call.params?.path
         ) {
           setRecentEdits((prev) => [
             { path: evt.call.params.path, at: Date.now() },
             ...prev.filter((e) => e.path !== evt.call.params.path).slice(0, 9),
           ]);
+          setInspectorOpen(true);
         }
       } else if (evt.type === "done" || evt.type === "error") {
         setBusy(false);
@@ -184,6 +286,7 @@ export default function App() {
               content: evt.type === "done" ? evt.reply || "" : "",
               error: evt.type === "error" ? evt.error : "",
               toolCalls: evt.toolCalls || [],
+              provider: settings?.activeProvider,
               model: settings?.activeModel,
               effort: settings?.effort,
             };
@@ -196,7 +299,7 @@ export default function App() {
         setStreamingTools([]);
       }
     });
-  }, [activeSessionId, settings?.activeModel, settings?.effort]);
+  }, [activeSessionId, settings?.activeProvider, settings?.activeModel, settings?.effort]);
 
   // Skydive events & deep links
   useEffect(() => {
@@ -257,6 +360,8 @@ export default function App() {
 
     const offLink = window.gizmo.onDeepLink((data) => {
       if (data?.settings) setSettings(data.settings);
+      refreshAuth();
+      refreshModels();
     });
 
     return () => {
@@ -264,7 +369,7 @@ export default function App() {
       offWake?.();
       offLink?.();
     };
-  }, [switchMode]);
+  }, [switchMode, refreshAuth, refreshModels]);
 
   const startSkydive = useCallback(
     (goal, executionMode, typingSpeed) => {
@@ -305,6 +410,13 @@ export default function App() {
     [settings?.skydive?.wakeWord, startSkydive, switchMode],
   );
 
+  const handleNewSession = useCallback(() => {
+    const fresh = newSessionObj(mode);
+    const next = [fresh, ...sessions];
+    persistSessions(next);
+    setActiveSessionId(fresh.id);
+  }, [mode, sessions, persistSessions]);
+
   useEffect(() => {
     const onKey = (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
@@ -325,14 +437,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [skydiveState.running, switchMode]);
-
-  const handleNewSession = () => {
-    const fresh = newSessionObj(mode);
-    const next = [fresh, ...sessions];
-    persistSessions(next);
-    setActiveSessionId(fresh.id);
-  };
+  }, [skydiveState.running, switchMode, handleNewSession]);
 
   const handleDeleteSession = (id) => {
     const remaining = sessions.filter((s) => s.id !== id);
@@ -346,11 +451,22 @@ export default function App() {
     }
   };
 
+  const handleRevertFile = useCallback(
+    async (relPath) => {
+      if (!settings?.workspacePath || !relPath) return;
+      await window.gizmo?.revertWorkspaceFile(settings.workspacePath, relPath);
+      window.gizmo
+        ?.getGitInfo(settings.workspacePath)
+        .then(setGitInfo)
+        .catch(() => {});
+    },
+    [settings?.workspacePath],
+  );
+
   const sendMessage = async (overrideText) => {
     let text = String(overrideText ?? input).trim();
     if (!text || busy || !activeSession) return;
 
-    // Handle quick slash commands cleanly
     if (text.toLowerCase().startsWith("/skydive ")) {
       const goal = text.slice(9).trim();
       setInput("");
@@ -369,18 +485,17 @@ export default function App() {
       return;
     }
     if (text.toLowerCase().startsWith("/goal ")) {
-      text =
-        `GOAL MODE: First call set_goal_plan with a clear step-by-step checklist, then work thoroughly until every step is verified done.\n\nGoal: ${text.slice(6).trim()}`;
+      text = `GOAL MODE: First call set_goal_plan with a clear step-by-step checklist, then work thoroughly until every step is verified done.\n\nGoal: ${text.slice(6).trim()}`;
     } else if (text.toLowerCase().startsWith("/plan ")) {
-      text =
-        `PLAN MODE: Inspect the relevant files first and produce a crisp implementation plan via set_goal_plan before making edits.\n\nTask: ${text.slice(6).trim()}`;
+      text = `PLAN MODE: Inspect the relevant files first and produce a crisp implementation plan via set_goal_plan before making edits.\n\nTask: ${text.slice(6).trim()}`;
     } else if (text.toLowerCase() === "/review") {
-      text = "Inspect git_status and git_diff, then provide a thorough code review highlighting bugs, edge cases, and regressions.";
-    } else if (text.toLowerCase() === "/test") {
-      text = "Detect the project's test runner, run the test suite via run_command, and diagnose or fix any failures.";
-    } else if (text.toLowerCase().startsWith("/research ")) {
       text =
-        `DEEP RESEARCH: Use web_search and fetch_url to gather at least 3 distinct authoritative sources, then save a structured report with citations via create_artifact.\n\nTopic: ${text.slice(10).trim()}`;
+        "Inspect git_status and git_diff, then provide a thorough code review highlighting bugs, edge cases, and regressions.";
+    } else if (text.toLowerCase() === "/test") {
+      text =
+        "Detect the project's test runner, run the test suite via run_command, and diagnose or fix any failures.";
+    } else if (text.toLowerCase().startsWith("/research ")) {
+      text = `DEEP RESEARCH: Use web_search and fetch_url to gather at least 3 distinct authoritative sources, then save a structured report with citations via create_artifact.\n\nTopic: ${text.slice(10).trim()}`;
     }
 
     setInput("");
@@ -419,7 +534,10 @@ export default function App() {
 
   if (!settings) {
     return (
-      <div className="flex h-full items-center justify-center bg-[#09090b] text-zinc-500 font-mono text-xs">
+      <div
+        className="flex h-full items-center justify-center font-mono text-xs"
+        style={{ backgroundColor: "var(--bg-primary)", color: "var(--text-muted)" }}
+      >
         Starting Gizmo Desktop...
       </div>
     );
@@ -427,27 +545,36 @@ export default function App() {
 
   const activeSkillsCount = skills.filter((s) => s.enabled).length;
   const localOnline = Boolean(
-    modelStatus?.ollama?.online || modelStatus?.llama?.online || modelStatus?.lmstudio?.online,
+    modelStatus?.ollama?.online ||
+      modelStatus?.llama?.online ||
+      modelStatus?.lmstudio?.online,
   );
+  const serverOnline = Boolean(modelStatus?.gizmo?.online || authState?.serverOnline);
 
-  // Silky choreographed mode transition variants
+  // Silky directional GPU-accelerated mode transitions
   const stageMotion = reducedMotion
     ? { initial: false, animate: { opacity: 1 }, exit: { opacity: 1 }, transition: { duration: 0 } }
     : {
-        initial: { opacity: 0, x: transitionDir * 18, scale: 0.992 },
-        animate: { opacity: 1, x: 0, scale: 1 },
-        exit: { opacity: 0, x: transitionDir * -14, scale: 0.992 },
-        transition: { duration: 0.24, ease: [0.23, 1, 0.32, 1] },
+        initial: {
+          opacity: 0,
+          transform: `translateX(${transitionDir * 14}px) scale(0.994)`,
+        },
+        animate: {
+          opacity: 1,
+          transform: "translateX(0px) scale(1)",
+        },
+        exit: {
+          opacity: 0,
+          transform: `translateX(${transitionDir * -10}px) scale(0.994)`,
+        },
+        transition: { duration: 0.2, ease: [0.23, 1, 0.32, 1] },
       };
 
   return (
-    <div className="flex h-full w-full overflow-hidden bg-[#09090b] text-zinc-100">
+    <div className="gizmo-canvas-bg flex h-full w-full overflow-hidden">
       <Sidebar
         mode={mode}
         onModeChange={switchMode}
-        workspacePath={settings.workspacePath}
-        gitInfo={gitInfo}
-        onPickWorkspace={handlePickWorkspace}
         sessions={sessions}
         activeSessionId={activeSession?.id}
         onNewSession={handleNewSession}
@@ -456,25 +583,26 @@ export default function App() {
           if (!["code", "work"].includes(mode)) switchMode("code");
         }}
         onDeleteSession={handleDeleteSession}
-        skillsCount={activeSkillsCount}
-        onOpenSkills={() => setSkillsOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
-        serverOnline={Boolean(modelStatus?.gizmo?.online)}
+        serverOnline={serverOnline}
         localOnline={localOnline}
         wakeListening={wakeListening}
-        onToggleWake={() => toggleWake(false)}
+        reducedMotion={reducedMotion}
       />
 
-      {/* Right Workspace Column: Animated Mode Header + Animated Stage */}
+      {/* Main Workspace Column */}
       <div className="flex flex-1 min-w-0 flex-col overflow-hidden">
         <ModeHeader
           mode={mode}
-          onModeChange={switchMode}
+          workspacePath={settings.workspacePath}
+          gitInfo={gitInfo}
+          onPickWorkspace={handlePickWorkspace}
           inspectorOpen={inspectorOpen}
           onToggleInspector={() => setInspectorOpen((v) => !v)}
           onOpenPalette={() => setPaletteOpen(true)}
+          onOpenLogin={() => setLoginOpen(true)}
+          authState={{ ...authState, serverOnline }}
           goalPlan={goalPlan}
-          workspacePath={settings.workspacePath}
           reducedMotion={reducedMotion}
         />
 
@@ -533,10 +661,10 @@ export default function App() {
                       setPendingToolApproval(null);
                       window.gizmo?.approveChatTool(approved);
                     }}
+                    onRevertFile={handleRevertFile}
                     busy={busy}
-                    workspacePath={settings.workspacePath}
-                    onPickWorkspace={handlePickWorkspace}
                     onQuickPrompt={(p) => sendMessage(p)}
+                    reducedMotion={reducedMotion}
                   />
                   <Composer
                     mode={mode}
@@ -546,6 +674,8 @@ export default function App() {
                     onStop={() => window.gizmo?.abortChat()}
                     busy={busy}
                     modelGroups={modelGroups}
+                    authRequired={authRequired}
+                    authState={authState}
                     activeProvider={settings.activeProvider}
                     activeModel={settings.activeModel}
                     onSelectModel={(provider, model) =>
@@ -561,22 +691,32 @@ export default function App() {
                     activeSkillsCount={activeSkillsCount}
                     onOpenSkills={() => setSkillsOpen(true)}
                     onOpenSettings={() => setSettingsOpen(true)}
+                    onOpenLogin={() => setLoginOpen(true)}
                     wakeListening={wakeListening}
                     audioLevel={audioLevel}
                     onToggleWake={() => toggleWake(false)}
+                    reducedMotion={reducedMotion}
                   />
                 </div>
 
-                {/* Animated Right Studio Inspector (Code vs Work) */}
+                {/* Right Studio Inspector — closed by default, opens on click or AI goal/diff/artifact */}
                 <AnimatePresence initial={false}>
                   {inspectorOpen && (
                     <motion.div
                       key={`inspector-${mode}`}
-                      initial={reducedMotion ? false : { opacity: 0, x: 24 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      exit={reducedMotion ? { opacity: 1 } : { opacity: 0, x: 20 }}
-                      transition={{ duration: 0.22, ease: [0.23, 1, 0.32, 1] }}
-                      className="hidden xl:flex shrink-0 overflow-hidden"
+                      initial={
+                        reducedMotion
+                          ? false
+                          : { opacity: 0, transform: "translateX(20px)" }
+                      }
+                      animate={{ opacity: 1, transform: "translateX(0px)" }}
+                      exit={
+                        reducedMotion
+                          ? { opacity: 0 }
+                          : { opacity: 0, transform: "translateX(16px)" }
+                      }
+                      transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
+                      className="hidden lg:flex shrink-0 overflow-hidden"
                     >
                       {mode === "code" ? (
                         <CodeInspector
@@ -621,6 +761,20 @@ export default function App() {
 
       {/* Modals */}
       <AnimatePresence>
+        {loginOpen && (
+          <LoginModal
+            settings={settings}
+            authState={{ ...authState, serverOnline }}
+            onLogin={handleLoginGizmo}
+            onLogout={handleLogoutGizmo}
+            onRefreshAuth={async () => {
+              const res = await refreshAuth();
+              await refreshModels();
+              return res;
+            }}
+            onClose={() => setLoginOpen(false)}
+          />
+        )}
         {skillsOpen && (
           <SkillsModal
             skills={skills}
@@ -644,17 +798,8 @@ export default function App() {
             settings={settings}
             modelStatus={modelStatus}
             onSave={updateSettings}
-            onLoginGizmo={async (serverUrl, username, password) => {
-              const res = await window.gizmo.loginGizmo({ serverUrl, username, password });
-              if (res?.settings) setSettings(res.settings);
-              await refreshModels();
-              return res;
-            }}
-            onLogoutGizmo={async () => {
-              const updated = await window.gizmo.logoutGizmo();
-              setSettings(updated);
-              await refreshModels();
-            }}
+            onLoginGizmo={handleLoginGizmo}
+            onLogoutGizmo={handleLogoutGizmo}
             onRefreshModels={refreshModels}
             onClose={() => setSettingsOpen(false)}
           />

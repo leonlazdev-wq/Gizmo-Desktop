@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { motion } from "framer-motion";
 import {
   X,
@@ -15,6 +15,11 @@ import {
   Plus,
   Trash,
   CloudArrowUp,
+  ShieldCheck,
+  UserCircle,
+  MoonStars,
+  Sun,
+  Desktop,
 } from "@phosphor-icons/react";
 
 const TABS = [
@@ -24,6 +29,40 @@ const TABS = [
   { id: "skydive", label: "Skydive & Voice", icon: Crosshair },
   { id: "appearance", label: "Appearance", icon: Palette },
   { id: "shortcuts", label: "Shortcuts", icon: Keyboard },
+];
+
+const THEMES = [
+  {
+    id: "gizmo",
+    label: "Gizmo Slate",
+    desc: "Signature cool dark slate",
+    bg: "#0d0f12",
+    surface: "#181c23",
+    icon: Desktop,
+  },
+  {
+    id: "obsidian",
+    label: "Obsidian",
+    desc: "Deep neutral charcoal",
+    bg: "#09090b",
+    surface: "#17191f",
+    icon: MoonStars,
+  },
+  {
+    id: "light",
+    label: "Daylight Light",
+    desc: "Crisp bright workspace",
+    bg: "#f6f8fb",
+    surface: "#ffffff",
+    icon: Sun,
+  },
+];
+
+const ACCENTS = [
+  { id: "cyan", label: "Gizmo Cyan", swatch: "#06b6d4" },
+  { id: "emerald", label: "Emerald", swatch: "#10b981" },
+  { id: "amber", label: "Amber", swatch: "#f59e0b" },
+  { id: "rose", label: "Rose", swatch: "#f43f5e" },
 ];
 
 const API_PROVIDERS = [
@@ -96,6 +135,12 @@ export default function SettingsModal({
   const [tab, setTab] = useState("keys");
   const [draft, setDraft] = useState(() => ({
     ...structuredClone(settings),
+    appearance: {
+      theme: "gizmo",
+      accent: "cyan",
+      motion: "full",
+      ...(settings.appearance || {}),
+    },
     providerModels: {
       nvidia: [],
       openai: [],
@@ -106,7 +151,6 @@ export default function SettingsModal({
       ...(settings.providerModels || {}),
     },
   }));
-  // Separate ephemeral input state for new API keys (never pre-populated with plaintext)
   const [newKeys, setNewKeys] = useState({});
   const [clearedKeys, setClearedKeys] = useState({});
   const [modelInputs, setModelInputs] = useState({});
@@ -115,6 +159,35 @@ export default function SettingsModal({
   const [loginPass, setLoginPass] = useState("");
   const [loginMsg, setLoginMsg] = useState("");
   const [saving, setSaving] = useState(false);
+
+  // Live preview theme & accent while editing, restoring saved values if cancelled
+  useEffect(() => {
+    const previewTheme = draft.appearance?.theme || "gizmo";
+    const previewAccent = draft.appearance?.accent || "cyan";
+    document.documentElement.setAttribute("data-theme", previewTheme);
+    document.documentElement.setAttribute("data-accent", previewAccent);
+  }, [draft.appearance?.theme, draft.appearance?.accent]);
+
+  useEffect(() => {
+    return () => {
+      document.documentElement.setAttribute(
+        "data-theme",
+        settings?.appearance?.theme || "gizmo",
+      );
+      document.documentElement.setAttribute(
+        "data-accent",
+        settings?.appearance?.accent || "cyan",
+      );
+    };
+  }, [settings?.appearance?.theme, settings?.appearance?.accent]);
+
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key === "Escape") onClose?.();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
 
   const updateField = (key, value) => setDraft((d) => ({ ...d, [key]: value }));
   const updateNested = (section, key, value) =>
@@ -188,37 +261,59 @@ export default function SettingsModal({
     try {
       const res = await onLoginGizmo(draft.gizmoServerUrl, loginUser, loginPass);
       setLoginPass("");
-      setDraft((d) => ({ ...d, gizmoUsername: res.username }));
-      setLoginMsg(`Signed in as ${res.username} (token encrypted)`);
+      setDraft((d) => ({
+        ...d,
+        gizmoUsername: res?.username || loginUser,
+        gizmoRole: res?.role || d.gizmoRole || "user",
+      }));
+      setLoginMsg(
+        `Signed in as ${res?.username || loginUser} (${res?.role || "user"})`,
+      );
     } catch (err) {
       setLoginMsg(err.message || "Sign-in failed");
     }
   };
 
   const secrets = settings.secrets || {};
+  const activeRole = String(draft.gizmoRole || settings.gizmoRole || "").toLowerCase();
+  const isAdmin = activeRole === "admin";
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+    <div
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose?.();
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-sm p-4"
+    >
       <motion.div
-        initial={{ opacity: 0, scale: 0.96, y: 8 }}
+        initial={{ opacity: 0, scale: 0.96, y: 6 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.96 }}
         transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
-        className="flex h-[85vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-white/[0.1] bg-[#111318] shadow-2xl"
+        className="gizmo-popover flex h-[84vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl"
       >
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-white/[0.07] px-5 py-3.5">
+        <div
+          className="flex items-center justify-between border-b px-5 py-3.5"
+          style={{ borderColor: "var(--border-subtle)" }}
+        >
           <div className="flex items-center gap-2.5">
-            <h2 className="text-[14.5px] font-semibold text-zinc-100">Settings</h2>
-            <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] text-emerald-300">
+            <h2
+              className="text-[14.5px] font-semibold tracking-tight"
+              style={{ color: "var(--text-main)" }}
+            >
+              Settings
+            </h2>
+            <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] text-emerald-400">
               <LockKey size={11} weight="fill" />
-              Encrypted Key Vault
+              Encrypted Vault
             </span>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-zinc-400 hover:bg-white/[0.07] hover:text-white"
+            className="gizmo-btn rounded-lg p-1.5"
+            style={{ color: "var(--text-muted)" }}
           >
             <X size={16} />
           </button>
@@ -227,7 +322,13 @@ export default function SettingsModal({
         {/* Body */}
         <div className="flex flex-1 overflow-hidden">
           {/* Left Tab Rail */}
-          <nav className="w-52 shrink-0 border-r border-white/[0.07] bg-[#0c0d11] p-2.5 space-y-1">
+          <nav
+            className="w-52 shrink-0 border-r p-2.5 space-y-1"
+            style={{
+              borderColor: "var(--border-subtle)",
+              backgroundColor: "var(--bg-secondary)",
+            }}
+          >
             {TABS.map((t) => {
               const Icon = t.icon;
               const active = tab === t.id;
@@ -236,11 +337,11 @@ export default function SettingsModal({
                   key={t.id}
                   type="button"
                   onClick={() => setTab(t.id)}
-                  className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[12.5px] font-medium transition ${
-                    active
-                      ? "bg-white/[0.08] text-zinc-100"
-                      : "text-zinc-400 hover:bg-white/[0.03] hover:text-zinc-200"
-                  }`}
+                  className="gizmo-btn flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[12.5px] font-medium"
+                  style={{
+                    backgroundColor: active ? "var(--surface-active)" : "transparent",
+                    color: active ? "var(--text-main)" : "var(--text-muted)",
+                  }}
                 >
                   <Icon size={15} className={active ? "accent-text" : ""} />
                   <span>{t.label}</span>
@@ -254,26 +355,43 @@ export default function SettingsModal({
             {/* API KEYS & EXPLICIT MODEL IDs */}
             {tab === "keys" && (
               <div className="space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-white/[0.02] p-3.5">
+                <div
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3.5"
+                  style={{
+                    borderColor: "var(--border-subtle)",
+                    backgroundColor: "var(--surface-subtle)",
+                  }}
+                >
                   <div>
-                    <div className="text-[13px] font-semibold text-zinc-100">
+                    <div
+                      className="text-[13px] font-semibold"
+                      style={{ color: "var(--text-main)" }}
+                    >
                       Encrypted API Keys &amp; Explicit Model IDs
                     </div>
-                    <p className="text-[11.5px] text-zinc-400 mt-0.5">
-                      Keys are encrypted locally (OS Keyring / AES-256-GCM). Enter the exact Model ID(s) for each provider — NVIDIA NIM Free Tier comes pre-loaded.
+                    <p
+                      className="text-[11.5px] mt-0.5"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      Keys are encrypted locally (OS Keyring / AES-256-GCM). NVIDIA NIM Free Tier comes pre-loaded.
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={handleSyncToWeb}
-                    className="flex items-center gap-1.5 rounded-lg border border-white/[0.12] bg-white/[0.05] px-3 py-1.5 text-[11.5px] font-medium text-zinc-200 hover:bg-white/[0.1]"
+                    className="gizmo-btn flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[11.5px] font-medium"
+                    style={{
+                      borderColor: "var(--border-strong)",
+                      backgroundColor: "var(--surface-subtle)",
+                      color: "var(--text-main)",
+                    }}
                   >
                     <CloudArrowUp size={14} className="accent-text" />
                     Sync to Gizmo Web
                   </button>
                 </div>
                 {syncMsg && (
-                  <div className="text-[11.5px] font-mono text-emerald-300">{syncMsg}</div>
+                  <div className="text-[11.5px] font-mono text-emerald-400">{syncMsg}</div>
                 )}
 
                 {API_PROVIDERS.map((prov) => {
@@ -283,12 +401,19 @@ export default function SettingsModal({
                   return (
                     <div
                       key={prov.id}
-                      className="rounded-xl border border-white/[0.08] bg-[#0d0f14] p-4 space-y-3"
+                      className="rounded-xl border p-4 space-y-3"
+                      style={{
+                        borderColor: "var(--border-subtle)",
+                        backgroundColor: "var(--bg-secondary)",
+                      }}
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div>
                           <div className="flex items-center gap-2">
-                            <span className="text-[13px] font-semibold text-zinc-100">
+                            <span
+                              className="text-[13px] font-semibold"
+                              style={{ color: "var(--text-main)" }}
+                            >
                               {prov.label}
                             </span>
                             {prov.hasBuiltInCatalog && (
@@ -297,11 +422,16 @@ export default function SettingsModal({
                               </span>
                             )}
                           </div>
-                          <p className="text-[11.5px] text-zinc-500 mt-0.5">{prov.hint}</p>
+                          <p
+                            className="text-[11.5px] mt-0.5"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            {prov.hint}
+                          </p>
                         </div>
                         {isConnected ? (
                           <div className="flex items-center gap-2 shrink-0">
-                            <span className="rounded bg-emerald-500/15 px-2 py-0.5 font-mono text-[10.5px] text-emerald-300">
+                            <span className="rounded bg-emerald-500/15 px-2 py-0.5 font-mono text-[10.5px] text-emerald-400">
                               {sec.masked} ({sec.backend})
                             </span>
                             <button
@@ -316,7 +446,12 @@ export default function SettingsModal({
                             </button>
                           </div>
                         ) : (
-                          <span className="font-mono text-[10.5px] text-zinc-600">Not connected</span>
+                          <span
+                            className="font-mono text-[10.5px]"
+                            style={{ color: "var(--text-faint)" }}
+                          >
+                            Not connected
+                          </span>
                         )}
                       </div>
 
@@ -326,7 +461,7 @@ export default function SettingsModal({
                           value={draft.customOpenAiUrl || ""}
                           onChange={(e) => updateField("customOpenAiUrl", e.target.value)}
                           placeholder="Base URL (e.g. https://api.groq.com/openai)"
-                          className="w-full rounded-lg border border-white/[0.09] bg-black/40 px-3 py-1.5 font-mono text-[12px] text-zinc-100 focus:outline-none"
+                          className="gizmo-input w-full rounded-lg px-3 py-1.5 font-mono text-[12px]"
                         />
                       )}
 
@@ -342,10 +477,9 @@ export default function SettingsModal({
                             ? "Paste a new key to replace existing encrypted key..."
                             : prov.placeholder
                         }
-                        className="w-full rounded-lg border border-white/[0.09] bg-black/40 px-3 py-1.5 font-mono text-[12px] text-zinc-100 placeholder:text-zinc-600 focus:border-white/[0.22] focus:outline-none"
+                        className="gizmo-input w-full rounded-lg px-3 py-1.5 font-mono text-[12px]"
                       />
 
-                      {/* Explicit Model IDs */}
                       <div className="space-y-2 pt-1">
                         <div className="flex gap-2">
                           <input
@@ -361,12 +495,17 @@ export default function SettingsModal({
                               }
                             }}
                             placeholder={prov.modelPlaceholder}
-                            className="flex-1 rounded-lg border border-white/[0.08] bg-black/30 px-2.5 py-1.5 font-mono text-[11.5px] text-zinc-200 placeholder:text-zinc-600 focus:outline-none"
+                            className="gizmo-input flex-1 rounded-lg px-2.5 py-1.5 font-mono text-[11.5px]"
                           />
                           <button
                             type="button"
                             onClick={() => addModelId(prov.id)}
-                            className="flex items-center gap-1 rounded-lg border border-white/[0.1] bg-white/[0.05] px-2.5 py-1.5 text-[11.5px] text-zinc-200 hover:bg-white/[0.1]"
+                            className="gizmo-btn flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11.5px]"
+                            style={{
+                              borderColor: "var(--border-subtle)",
+                              backgroundColor: "var(--surface-subtle)",
+                              color: "var(--text-secondary)",
+                            }}
                           >
                             <Plus size={12} />
                             Add Model ID
@@ -378,13 +517,19 @@ export default function SettingsModal({
                             {savedIds.map((mid) => (
                               <span
                                 key={mid}
-                                className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.09] bg-white/[0.04] px-2 py-0.5 font-mono text-[11px] text-zinc-200"
+                                className="inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 font-mono text-[11px]"
+                                style={{
+                                  borderColor: "var(--border-subtle)",
+                                  backgroundColor: "var(--surface-subtle)",
+                                  color: "var(--text-secondary)",
+                                }}
                               >
                                 {mid}
                                 <button
                                   type="button"
                                   onClick={() => removeModelId(prov.id, mid)}
-                                  className="text-zinc-500 hover:text-rose-400"
+                                  className="hover:text-rose-400"
+                                  style={{ color: "var(--text-faint)" }}
                                 >
                                   <Trash size={11} />
                                 </button>
@@ -402,8 +547,11 @@ export default function SettingsModal({
             {/* LOCAL MODELS */}
             {tab === "local" && (
               <div className="space-y-4">
-                <div className="text-[12px] font-mono uppercase text-zinc-400">
-                  Local Inference Servers (100% Offline Capable)
+                <div
+                  className="text-[11px] font-mono uppercase tracking-wider"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  Local Inference Servers (Offline Capable)
                 </div>
                 {[
                   { key: "ollamaUrl", label: "Ollama URL", status: modelStatus?.ollama },
@@ -412,10 +560,15 @@ export default function SettingsModal({
                 ].map((item) => (
                   <div key={item.key}>
                     <div className="flex items-center justify-between mb-1">
-                      <label className="text-[12.5px] text-zinc-300">{item.label}</label>
+                      <label
+                        className="text-[12.5px]"
+                        style={{ color: "var(--text-secondary)" }}
+                      >
+                        {item.label}
+                      </label>
                       <span
                         className={`font-mono text-[10.5px] ${
-                          item.status?.online ? "text-emerald-400" : "text-zinc-500"
+                          item.status?.online ? "text-emerald-400" : "text-slate-500"
                         }`}
                       >
                         {item.status?.online ? `Online (${item.status.detail})` : "Not detected"}
@@ -425,7 +578,7 @@ export default function SettingsModal({
                       type="text"
                       value={draft[item.key] || ""}
                       onChange={(e) => updateField(item.key, e.target.value)}
-                      className="w-full rounded-lg border border-white/[0.09] bg-black/40 px-3 py-2 font-mono text-[12px] text-zinc-100 focus:outline-none"
+                      className="gizmo-input w-full rounded-lg px-3 py-2 font-mono text-[12px]"
                     />
                   </div>
                 ))}
@@ -436,7 +589,10 @@ export default function SettingsModal({
             {tab === "connections" && (
               <div className="space-y-5">
                 <div>
-                  <label className="block text-[11px] font-mono uppercase text-zinc-400 mb-1.5">
+                  <label
+                    className="block text-[11px] font-mono uppercase tracking-wider mb-1.5"
+                    style={{ color: "var(--text-muted)" }}
+                  >
                     Gizmo Server URL
                   </label>
                   <input
@@ -444,19 +600,44 @@ export default function SettingsModal({
                     value={draft.gizmoServerUrl || ""}
                     onChange={(e) => updateField("gizmoServerUrl", e.target.value)}
                     placeholder="http://127.0.0.1:7861 or https://gizmo-ai.com"
-                    className="w-full rounded-lg border border-white/[0.1] bg-black/40 px-3 py-2 font-mono text-[12.5px] text-zinc-100 focus:outline-none"
+                    className="gizmo-input w-full rounded-lg px-3 py-2 font-mono text-[12.5px]"
                   />
                 </div>
 
-                <div className="rounded-xl border border-white/[0.08] bg-white/[0.02] p-4 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div className="text-[13px] font-semibold text-zinc-100">Gizmo Account</div>
+                <div
+                  className="rounded-xl border p-4 space-y-3"
+                  style={{
+                    borderColor: "var(--border-subtle)",
+                    backgroundColor: "var(--surface-subtle)",
+                  }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className="text-[13px] font-semibold"
+                        style={{ color: "var(--text-main)" }}
+                      >
+                        Gizmo Account
+                      </span>
+                      {secrets.gizmoToken?.configured && (
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-[10px] uppercase ${
+                            isAdmin
+                              ? "accent-soft"
+                              : "border-slate-500/30 bg-slate-500/10 text-slate-400"
+                          }`}
+                        >
+                          {isAdmin ? <ShieldCheck size={11} weight="fill" /> : <UserCircle size={11} />}
+                          {isAdmin ? "Admin" : "User"}
+                        </span>
+                      )}
+                    </div>
                     {secrets.gizmoToken?.configured && (
                       <button
                         type="button"
                         onClick={async () => {
                           await onLogoutGizmo();
-                          setDraft((d) => ({ ...d, gizmoUsername: "" }));
+                          setDraft((d) => ({ ...d, gizmoUsername: "", gizmoRole: "" }));
                           setLoginMsg("Signed out.");
                         }}
                         className="flex items-center gap-1 text-[11.5px] text-rose-400 hover:text-rose-300"
@@ -473,20 +654,30 @@ export default function SettingsModal({
                       value={loginUser}
                       onChange={(e) => setLoginUser(e.target.value)}
                       placeholder="Username"
-                      className="rounded-lg border border-white/[0.09] bg-black/40 px-3 py-2 text-[12.5px] text-zinc-100 focus:outline-none"
+                      className="gizmo-input rounded-lg px-3 py-2 text-[12.5px]"
                     />
                     <input
                       type="password"
                       value={loginPass}
                       onChange={(e) => setLoginPass(e.target.value)}
                       placeholder="Password"
-                      className="rounded-lg border border-white/[0.09] bg-black/40 px-3 py-2 text-[12.5px] text-zinc-100 focus:outline-none"
+                      className="gizmo-input rounded-lg px-3 py-2 text-[12.5px]"
                     />
-                    <div className="sm:col-span-2 flex items-center justify-between">
-                      <span className="text-[11.5px] text-zinc-400">{loginMsg}</span>
+                    <div className="sm:col-span-2 flex items-center justify-between gap-2">
+                      <span
+                        className="text-[11.5px]"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        {loginMsg}
+                      </span>
                       <button
                         type="submit"
-                        className="flex items-center gap-1.5 rounded-lg border border-white/[0.12] bg-white/[0.06] px-3.5 py-1.5 text-[12px] font-medium text-zinc-100 hover:bg-white/[0.1]"
+                        className="gizmo-btn flex items-center gap-1.5 rounded-lg border px-3.5 py-1.5 text-[12px] font-medium"
+                        style={{
+                          borderColor: "var(--border-strong)",
+                          backgroundColor: "var(--surface-active)",
+                          color: "var(--text-main)",
+                        }}
                       >
                         <SignIn size={13} />
                         Sign In to Gizmo
@@ -502,38 +693,47 @@ export default function SettingsModal({
               <div className="space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                   <div>
-                    <label className="block text-[11px] font-mono uppercase text-zinc-400 mb-1">
+                    <label
+                      className="block text-[11px] font-mono uppercase mb-1"
+                      style={{ color: "var(--text-muted)" }}
+                    >
                       Wake Phrase
                     </label>
                     <input
                       type="text"
                       value={draft.skydive?.wakeWord || "hey gizmo"}
                       onChange={(e) => updateNested("skydive", "wakeWord", e.target.value)}
-                      className="w-full rounded-lg border border-white/[0.09] bg-black/40 px-3 py-2 text-[12.5px] text-zinc-100"
+                      className="gizmo-input w-full rounded-lg px-3 py-2 text-[12.5px]"
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-mono uppercase text-zinc-400 mb-1">
+                    <label
+                      className="block text-[11px] font-mono uppercase mb-1"
+                      style={{ color: "var(--text-muted)" }}
+                    >
                       Global Activation Hotkey
                     </label>
                     <input
                       type="text"
                       value={draft.skydive?.hotkey || "CommandOrControl+Shift+G"}
                       onChange={(e) => updateNested("skydive", "hotkey", e.target.value)}
-                      className="w-full rounded-lg border border-white/[0.09] bg-black/40 px-3 py-2 font-mono text-[12px] text-zinc-100"
+                      className="gizmo-input w-full rounded-lg px-3 py-2 font-mono text-[12px]"
                     />
                   </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                   <div>
-                    <label className="block text-[11px] font-mono uppercase text-zinc-400 mb-1">
+                    <label
+                      className="block text-[11px] font-mono uppercase mb-1"
+                      style={{ color: "var(--text-muted)" }}
+                    >
                       Action Approval Safety Policy
                     </label>
                     <select
                       value={draft.skydive?.approvalPolicy || "destructive"}
                       onChange={(e) => updateNested("skydive", "approvalPolicy", e.target.value)}
-                      className="w-full rounded-lg border border-white/[0.09] bg-black/60 px-3 py-2 text-[12.5px] text-zinc-100"
+                      className="gizmo-input w-full rounded-lg px-3 py-2 text-[12.5px]"
                     >
                       <option value="destructive">Ask on destructive / send / buy / submit</option>
                       <option value="every_click">Ask before every action</option>
@@ -541,13 +741,16 @@ export default function SettingsModal({
                     </select>
                   </div>
                   <div>
-                    <label className="block text-[11px] font-mono uppercase text-zinc-400 mb-1">
+                    <label
+                      className="block text-[11px] font-mono uppercase mb-1"
+                      style={{ color: "var(--text-muted)" }}
+                    >
                       Skydive Typing Speed
                     </label>
                     <select
                       value={draft.skydive?.typingSpeed || "fast"}
                       onChange={(e) => updateNested("skydive", "typingSpeed", e.target.value)}
-                      className="w-full rounded-lg border border-white/[0.09] bg-black/60 px-3 py-2 text-[12.5px] text-zinc-100"
+                      className="gizmo-input w-full rounded-lg px-3 py-2 text-[12.5px]"
                     >
                       <option value="fast">Fast (Instant lines, no pauses)</option>
                       <option value="human">Human (Natural speed &amp; pauses)</option>
@@ -555,12 +758,24 @@ export default function SettingsModal({
                   </div>
                 </div>
 
-                <label className="flex items-center justify-between rounded-xl border border-white/[0.08] bg-white/[0.02] px-4 py-3 cursor-pointer">
+                <label
+                  className="flex items-center justify-between rounded-xl border px-4 py-3 cursor-pointer"
+                  style={{
+                    borderColor: "var(--border-subtle)",
+                    backgroundColor: "var(--surface-subtle)",
+                  }}
+                >
                   <div>
-                    <div className="text-[13px] font-medium text-zinc-200">
+                    <div
+                      className="text-[13px] font-medium"
+                      style={{ color: "var(--text-main)" }}
+                    >
                       Auto-Minimize Gizmo While Acting
                     </div>
-                    <div className="text-[11.5px] text-zinc-500">
+                    <div
+                      className="text-[11.5px]"
+                      style={{ color: "var(--text-muted)" }}
+                    >
                       Steps out of the way so Skydive sees and controls the browser or app behind Gizmo.
                     </div>
                   </div>
@@ -568,16 +783,28 @@ export default function SettingsModal({
                     type="checkbox"
                     checked={draft.skydive?.autoMinimize !== false}
                     onChange={(e) => updateNested("skydive", "autoMinimize", e.target.checked)}
-                    className="h-4 w-4 accent-emerald-500"
+                    className="h-4 w-4 accent-cyan-500"
                   />
                 </label>
 
-                <label className="flex items-center justify-between rounded-xl border border-white/[0.08] bg-white/[0.02] px-4 py-3 cursor-pointer">
+                <label
+                  className="flex items-center justify-between rounded-xl border px-4 py-3 cursor-pointer"
+                  style={{
+                    borderColor: "var(--border-subtle)",
+                    backgroundColor: "var(--surface-subtle)",
+                  }}
+                >
                   <div>
-                    <div className="text-[13px] font-medium text-zinc-200">
+                    <div
+                      className="text-[13px] font-medium"
+                      style={{ color: "var(--text-main)" }}
+                    >
                       Show On-Screen Pointer &amp; Annotations Overlay
                     </div>
-                    <div className="text-[11.5px] text-zinc-500">
+                    <div
+                      className="text-[11.5px]"
+                      style={{ color: "var(--text-muted)" }}
+                    >
                       Projects Gizmo&apos;s gliding pointer, click ripples, and live captions over your desktop.
                     </div>
                   </div>
@@ -585,65 +812,142 @@ export default function SettingsModal({
                     type="checkbox"
                     checked={draft.skydive?.showOverlay !== false}
                     onChange={(e) => updateNested("skydive", "showOverlay", e.target.checked)}
-                    className="h-4 w-4 accent-emerald-500"
+                    className="h-4 w-4 accent-cyan-500"
                   />
                 </label>
               </div>
             )}
 
-            {/* APPEARANCE */}
+            {/* APPEARANCE (Theme + Accent + Motion + Approval) */}
             {tab === "appearance" && (
-              <div className="space-y-5">
+              <div className="space-y-6">
+                {/* Theme Selector */}
                 <div>
-                  <label className="block text-[11px] font-mono uppercase text-zinc-400 mb-2">
-                    Accent Color
+                  <label
+                    className="block text-[11px] font-mono uppercase tracking-wider mb-2"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    Theme
                   </label>
-                  <div className="grid grid-cols-4 gap-2.5">
-                    {[
-                      { id: "emerald", label: "Emerald", swatch: "#10b981" },
-                      { id: "cyan", label: "Cyan", swatch: "#06b6d4" },
-                      { id: "amber", label: "Amber", swatch: "#f59e0b" },
-                      { id: "rose", label: "Rose", swatch: "#f43f5e" },
-                    ].map((a) => (
-                      <button
-                        key={a.id}
-                        type="button"
-                        onClick={() => updateNested("appearance", "accent", a.id)}
-                        className={`flex items-center gap-2 rounded-xl border p-2.5 text-[12.5px] transition ${
-                          draft.appearance?.accent === a.id
-                            ? "border-white/30 bg-white/[0.08] text-white"
-                            : "border-white/[0.08] bg-white/[0.02] text-zinc-400 hover:bg-white/[0.05]"
-                        }`}
-                      >
-                        <span className="h-3.5 w-3.5 rounded-full" style={{ backgroundColor: a.swatch }} />
-                        <span>{a.label}</span>
-                      </button>
-                    ))}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    {THEMES.map((t) => {
+                      const Icon = t.icon;
+                      const active = (draft.appearance?.theme || "gizmo") === t.id;
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => updateNested("appearance", "theme", t.id)}
+                          className={`gizmo-btn flex flex-col items-start gap-2 rounded-xl border p-3 text-left ${
+                            active ? "accent-soft" : ""
+                          }`}
+                          style={
+                            active
+                              ? undefined
+                              : {
+                                  borderColor: "var(--border-subtle)",
+                                  backgroundColor: "var(--surface-subtle)",
+                                  color: "var(--text-secondary)",
+                                }
+                          }
+                        >
+                          <div className="flex w-full items-center justify-between">
+                            <span className="flex items-center gap-1.5 text-[12.5px] font-semibold">
+                              <Icon size={14} weight={active ? "duotone" : "regular"} />
+                              {t.label}
+                            </span>
+                            <span
+                              className="flex h-4 w-7 overflow-hidden rounded border border-white/15"
+                              style={{ backgroundColor: t.bg }}
+                            >
+                              <span
+                                className="h-full w-1/2"
+                                style={{ backgroundColor: t.surface }}
+                              />
+                            </span>
+                          </div>
+                          <span
+                            className="text-[11px]"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            {t.desc}
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
+                {/* Accent Selector */}
                 <div>
-                  <label className="block text-[11px] font-mono uppercase text-zinc-400 mb-2">
+                  <label
+                    className="block text-[11px] font-mono uppercase tracking-wider mb-2"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    Accent Color
+                  </label>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    {ACCENTS.map((a) => {
+                      const active = (draft.appearance?.accent || "cyan") === a.id;
+                      return (
+                        <button
+                          key={a.id}
+                          type="button"
+                          onClick={() => updateNested("appearance", "accent", a.id)}
+                          className={`gizmo-btn flex items-center gap-2 rounded-xl border p-2.5 text-[12.5px] font-medium ${
+                            active ? "accent-soft" : ""
+                          }`}
+                          style={
+                            active
+                              ? undefined
+                              : {
+                                  borderColor: "var(--border-subtle)",
+                                  backgroundColor: "var(--surface-subtle)",
+                                  color: "var(--text-secondary)",
+                                }
+                          }
+                        >
+                          <span
+                            className="h-3.5 w-3.5 shrink-0 rounded-full"
+                            style={{ backgroundColor: a.swatch }}
+                          />
+                          <span className="truncate">{a.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Motion */}
+                <div>
+                  <label
+                    className="block text-[11px] font-mono uppercase tracking-wider mb-2"
+                    style={{ color: "var(--text-muted)" }}
+                  >
                     Mode Switch &amp; UI Animations
                   </label>
                   <select
                     value={draft.appearance?.motion || "full"}
                     onChange={(e) => updateNested("appearance", "motion", e.target.value)}
-                    className="w-full rounded-lg border border-white/[0.09] bg-black/60 px-3 py-2 text-[12.5px] text-zinc-100"
+                    className="gizmo-input w-full rounded-lg px-3 py-2 text-[12.5px]"
                   >
                     <option value="full">Full Spring Animations (Recommended)</option>
                     <option value="reduced">Reduced Motion (Instant transitions)</option>
                   </select>
                 </div>
 
+                {/* Code Approval Mode */}
                 <div>
-                  <label className="block text-[11px] font-mono uppercase text-zinc-400 mb-2">
-                    Codex Code Approval Mode
+                  <label
+                    className="block text-[11px] font-mono uppercase tracking-wider mb-2"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    Code Approval Mode
                   </label>
                   <select
                     value={draft.code?.approvalMode || "auto_edit"}
                     onChange={(e) => updateNested("code", "approvalMode", e.target.value)}
-                    className="w-full rounded-lg border border-white/[0.09] bg-black/60 px-3 py-2 text-[12.5px] text-zinc-100"
+                    className="gizmo-input w-full rounded-lg px-3 py-2 text-[12.5px]"
                   >
                     <option value="suggest">Suggest (Ask before file edits &amp; shell commands)</option>
                     <option value="auto_edit">Auto Edit (Edit files automatically, ask before shell)</option>
@@ -667,10 +971,21 @@ export default function SettingsModal({
                 ].map(([keys, desc]) => (
                   <div
                     key={keys}
-                    className="flex items-center justify-between rounded-lg border border-white/[0.07] bg-white/[0.02] px-3.5 py-2.5"
+                    className="flex items-center justify-between rounded-lg border px-3.5 py-2.5"
+                    style={{
+                      borderColor: "var(--border-subtle)",
+                      backgroundColor: "var(--surface-subtle)",
+                    }}
                   >
-                    <span className="text-zinc-300">{desc}</span>
-                    <kbd className="rounded border border-white/[0.12] bg-black/50 px-2 py-0.5 font-mono text-[11px] text-zinc-200">
+                    <span style={{ color: "var(--text-secondary)" }}>{desc}</span>
+                    <kbd
+                      className="rounded border px-2 py-0.5 font-mono text-[11px]"
+                      style={{
+                        borderColor: "var(--border-strong)",
+                        backgroundColor: "var(--bg-input)",
+                        color: "var(--text-main)",
+                      }}
+                    >
                       {keys}
                     </kbd>
                   </div>
@@ -681,11 +996,21 @@ export default function SettingsModal({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-end gap-2 border-t border-white/[0.07] px-5 py-3 bg-[#0c0d11]">
+        <div
+          className="flex items-center justify-end gap-2 border-t px-5 py-3"
+          style={{
+            borderColor: "var(--border-subtle)",
+            backgroundColor: "var(--bg-secondary)",
+          }}
+        >
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg border border-white/[0.1] px-3.5 py-1.5 text-[12px] text-zinc-300 hover:bg-white/[0.06]"
+            className="gizmo-btn rounded-lg border px-3.5 py-1.5 text-[12px]"
+            style={{
+              borderColor: "var(--border-subtle)",
+              color: "var(--text-secondary)",
+            }}
           >
             Cancel
           </button>
@@ -693,7 +1018,7 @@ export default function SettingsModal({
             type="button"
             onClick={handleSave}
             disabled={saving}
-            className="flex items-center gap-1.5 rounded-lg accent-bg px-4 py-1.5 text-[12.5px] font-semibold text-zinc-950 hover:brightness-110"
+            className="gizmo-btn flex items-center gap-1.5 rounded-lg accent-bg px-4 py-1.5 text-[12.5px] font-semibold hover:brightness-110 disabled:opacity-50"
           >
             <FloppyDisk size={14} weight="bold" />
             {saving ? "Encrypting & Saving..." : "Save Settings"}

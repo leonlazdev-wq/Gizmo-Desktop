@@ -56,8 +56,21 @@ const EFFORT_PROFILES = {
   },
 };
 
+const ADMIN_ONLY_GIZMO_PROVIDERS = new Set(["local", "xkiro", "opencode", "zen", "opencode-zen"]);
+
 function cleanBaseUrl(url) {
   return String(url || "").trim().replace(/\/+$/, "");
+}
+
+function normalizeGizmoRole(role) {
+  const r = String(role || "").trim().toLowerCase();
+  if (r === "admin") return "admin";
+  if (r) return "user";
+  return "";
+}
+
+function isMuseModel(id, label) {
+  return /\bmuse\b|muse[-_ ]?spark/i.test(`${id || ""} ${label || ""}`);
 }
 
 function gizmoHeaders(settings, extra = {}) {
@@ -74,7 +87,7 @@ function gizmoHeaders(settings, extra = {}) {
 }
 
 function looksVisionCapable(id) {
-  return /gpt-4|gpt-5|o3|o4|claude-3|claude-sonnet-4|claude-opus-4|gemini|vision|vl|llava|gemma-3|gemma3|pixtral|minicpm|moondream/i.test(
+  return /gpt-4|gpt-5|o3|o4|claude-3|claude-sonnet-4|claude-opus-4|gemini|vision|vl|llava|gemma-3|gemma3|pixtral|minicpm|moondream|muse-spark/i.test(
     String(id || ""),
   );
 }
@@ -92,10 +105,70 @@ async function loginGizmo(serverUrl, username, password) {
   if (!resp.ok || !data.token) {
     throw new Error(data.error || `Login failed (HTTP ${resp.status})`);
   }
+
+  let resolvedUsername = data.username || username;
+  let resolvedRole = normalizeGizmoRole(data.role);
+
+  // Verify role via /api/me if /api/login did not include it
+  if (!resolvedRole) {
+    const me = await probeJson(
+      `${base}/api/me`,
+      { headers: gizmoHeaders({ gizmoToken: data.token }) },
+      4000,
+    );
+    if (me.ok && me.data) {
+      resolvedUsername = me.data.username || resolvedUsername;
+      resolvedRole = normalizeGizmoRole(me.data.role);
+    }
+  }
+
   return {
     token: data.token,
-    username: data.username || username,
-    role: data.role || "user",
+    username: resolvedUsername,
+    role: resolvedRole || "user",
+  };
+}
+
+async function checkGizmoAuth(settings) {
+  const base = cleanBaseUrl(settings?.gizmoServerUrl);
+  if (!base) {
+    return { authenticated: false, username: "", role: "", serverOnline: false };
+  }
+
+  const token = String(settings?.gizmoToken || "").trim();
+  if (!token) {
+    const probe = await probeJson(`${base}/api/me`, { headers: gizmoHeaders({}) }, 3000);
+    return {
+      authenticated: false,
+      username: "",
+      role: "",
+      serverOnline: typeof probe.status === "number",
+    };
+  }
+
+  const me = await probeJson(`${base}/api/me`, { headers: gizmoHeaders(settings) }, 3500);
+  if (me.ok && me.data && (me.data.username || me.data.role)) {
+    return {
+      authenticated: true,
+      username: me.data.username || settings.gizmoUsername || "",
+      role: normalizeGizmoRole(me.data.role) || "user",
+      serverOnline: true,
+    };
+  }
+  if (me.status === 401 || me.status === 403) {
+    return {
+      authenticated: false,
+      username: "",
+      role: "",
+      serverOnline: true,
+      expired: true,
+    };
+  }
+  return {
+    authenticated: false,
+    username: settings.gizmoUsername || "",
+    role: normalizeGizmoRole(settings.gizmoRole),
+    serverOnline: typeof me.status === "number",
   };
 }
 
@@ -152,129 +225,105 @@ async function probeJson(url, options = {}, timeoutMs = 3000) {
   }
 }
 
-async function discoverModels(settings) {
-  const groups = [];
-  const status = {
-    gizmo: { online: false, detail: "" },
-    ollama: { online: false, detail: "" },
-    llama: { online: false, detail: "" },
-    lmstudio: { online: false, detail: "" },
-    nvidia: { online: Boolean(settings.nvidiaApiKey), detail: settings.nvidiaApiKey ? "Free Tier Ready" : "No key" },
-  };
-  const customModels = settings.providerModels || {};
-
-  // 1. Gizmo Server (Home GPU + Server Providers)
-  const gizmoBase = cleanBaseUrl(settings.gizmoServerUrl);
-  if (gizmoBase) {
-    const [modelsRes, provRes] = await Promise.all([
-      probeJson(`${gizmoBase}/api/models`, { headers: gizmoHeaders(settings) }, 3500),
-      probeJson(`${gizmoBase}/api/cli/providers`, { headers: gizmoHeaders(settings) }, 3500),
-    ]);
-    if (modelsRes.ok && modelsRes.data) {
-      status.gizmo = { online: true, detail: gizmoBase };
-      const localList = Array.isArray(modelsRes.data.models)
-        ? modelsRes.data.models
-        : Array.isArray(modelsRes.data)
-          ? modelsRes.data
-          : [];
-      const gizmoModels = [
-        { id: "auto", label: "Gizmo Server Auto", provider: "gizmo", vision: true },
-        ...localList.slice(0, 30).map((m) => {
-          const id = typeof m === "string" ? m : m.id || m.name || String(m);
-          return {
-            id: `local:${id}`,
-            label: `${typeof m === "string" ? m : m.label || m.name || id} (Home GPU)`,
-            provider: "gizmo",
-            vision: looksVisionCapable(id),
-          };
-        }),
-      ];
-      if (provRes.ok && Array.isArray(provRes.data?.providers)) {
-        for (const p of provRes.data.providers) {
-          for (const m of (p.models || []).slice(0, 20)) {
-            const id = typeof m === "string" ? m : m.id;
-            const label = typeof m === "string" ? m : m.label || m.id;
-            if (!id) continue;
-            gizmoModels.push({
-              id: `${p.id}:${id}`,
-              label: `${label} (${p.label || p.id})`,
-              provider: "gizmo",
-              vision: looksVisionCapable(id),
-            });
-          }
-        }
-      }
-      groups.push({ id: "gizmo", label: "Gizmo Server", online: true, models: gizmoModels });
-    } else {
-      status.gizmo = {
-        online: false,
-        detail: modelsRes.status === 401 ? "Sign in required" : "Offline",
-      };
-    }
+function extractCatalogModels(catalogData, providerId, providerMeta = null) {
+  const raw = [];
+  const section = catalogData && typeof catalogData === "object" ? catalogData[providerId] : null;
+  if (section && Array.isArray(section.models)) {
+    raw.push(...section.models);
+  }
+  const topCustom = catalogData?.custom_models?.[providerId];
+  if (Array.isArray(topCustom)) {
+    raw.push(...topCustom.map((id) => ({ id, label: id, custom: true })));
+  }
+  if (providerMeta && Array.isArray(providerMeta.custom_models)) {
+    raw.push(...providerMeta.custom_models.map((id) => ({ id, label: id, custom: true })));
+  }
+  if (providerMeta && typeof providerMeta.custom_model === "string" && providerMeta.custom_model.trim()) {
+    raw.push({ id: providerMeta.custom_model.trim(), label: providerMeta.custom_model.trim(), custom: true });
   }
 
-  // 2. Local Ollama
+  const seen = new Set();
+  const out = [];
+  for (const item of raw) {
+    const id = String(typeof item === "string" ? item : item?.id || item?.name || "").trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const label = String(typeof item === "string" ? item : item?.label || item?.name || id).trim();
+    const vision =
+      typeof item === "object" && item !== null && typeof item.vision === "boolean"
+        ? item.vision
+        : looksVisionCapable(id);
+    out.push({ id, label, vision });
+  }
+  return out;
+}
+
+async function probeLocalRuntimes(settings, status) {
+  const localGroups = [];
   const ollamaBase = cleanBaseUrl(settings.ollamaUrl);
-  if (ollamaBase) {
-    const res = await probeJson(`${ollamaBase}/api/tags`, {}, 2000);
-    if (res.ok && Array.isArray(res.data?.models)) {
-      status.ollama = { online: true, detail: `${res.data.models.length} models` };
-      groups.push({
-        id: "ollama",
-        label: "Ollama (Local)",
-        online: true,
-        models: res.data.models.map((m) => ({
-          id: m.name,
-          label: m.name,
-          provider: "ollama",
-          vision: looksVisionCapable(m.name),
-        })),
-      });
-    }
-  }
-
-  // 3. Local llama-server (llama.cpp)
   const llamaBase = cleanBaseUrl(settings.llamaServerUrl);
-  if (llamaBase) {
-    const res = await probeJson(`${llamaBase}/v1/models`, {}, 2000);
-    if (res.ok && Array.isArray(res.data?.data)) {
-      status.llama = { online: true, detail: `${res.data.data.length} loaded` };
-      groups.push({
-        id: "llama",
-        label: "llama.cpp Server (Local)",
-        online: true,
-        models: res.data.data.map((m) => ({
-          id: m.id,
-          label: m.id.split(/[\\/]/).pop(),
-          provider: "llama",
-          vision: looksVisionCapable(m.id),
-        })),
-      });
-    }
-  }
-
-  // 4. LM Studio
   const lmsBase = cleanBaseUrl(settings.lmStudioUrl);
-  if (lmsBase) {
-    const res = await probeJson(`${lmsBase}/v1/models`, {}, 2000);
-    if (res.ok && Array.isArray(res.data?.data)) {
-      status.lmstudio = { online: true, detail: `${res.data.data.length} loaded` };
-      groups.push({
-        id: "lmstudio",
-        label: "LM Studio (Local)",
-        online: true,
-        models: res.data.data.map((m) => ({
-          id: m.id,
-          label: m.id,
-          provider: "lmstudio",
-          vision: looksVisionCapable(m.id),
-        })),
-      });
-    }
+
+  const [ollamaRes, llamaRes, lmsRes] = await Promise.all([
+    ollamaBase ? probeJson(`${ollamaBase}/api/tags`, {}, 2000) : Promise.resolve(null),
+    llamaBase ? probeJson(`${llamaBase}/v1/models`, {}, 2000) : Promise.resolve(null),
+    lmsBase ? probeJson(`${lmsBase}/v1/models`, {}, 2000) : Promise.resolve(null),
+  ]);
+
+  if (ollamaRes?.ok && Array.isArray(ollamaRes.data?.models)) {
+    status.ollama = { online: true, detail: `${ollamaRes.data.models.length} models` };
+    localGroups.push({
+      id: "ollama",
+      label: "Local PC · Ollama",
+      category: "local",
+      online: true,
+      models: ollamaRes.data.models.map((m) => ({
+        id: m.name,
+        label: m.name,
+        provider: "ollama",
+        vision: looksVisionCapable(m.name),
+      })),
+    });
   }
 
-  // 5. NVIDIA NIM Free Tier — ONLY API-key provider with curated pre-loaded models!
+  if (llamaRes?.ok && Array.isArray(llamaRes.data?.data)) {
+    status.llama = { online: true, detail: `${llamaRes.data.data.length} loaded` };
+    localGroups.push({
+      id: "llama",
+      label: "Local PC · llama.cpp",
+      category: "local",
+      online: true,
+      models: llamaRes.data.data.map((m) => ({
+        id: m.id,
+        label: m.id.split(/[\\/]/).pop(),
+        provider: "llama",
+        vision: looksVisionCapable(m.id),
+      })),
+    });
+  }
+
+  if (lmsRes?.ok && Array.isArray(lmsRes.data?.data)) {
+    status.lmstudio = { online: true, detail: `${lmsRes.data.data.length} loaded` };
+    localGroups.push({
+      id: "lmstudio",
+      label: "Local PC · LM Studio",
+      category: "local",
+      online: true,
+      models: lmsRes.data.data.map((m) => ({
+        id: m.id,
+        label: m.id,
+        provider: "lmstudio",
+        vision: looksVisionCapable(m.id),
+      })),
+    });
+  }
+
+  return localGroups;
+}
+
+function buildNvidiaGroup({ settings, customModels, serverNvidiaConfigured, serverNvidiaModels, status }) {
   if (settings.nvidiaApiKey) {
+    status.nvidia = { online: true, detail: "Free Tier Ready" };
     const extraNim = (customModels.nvidia || []).map((id) => ({
       id,
       label: `${id} (Custom NIM)`,
@@ -286,15 +335,46 @@ async function discoverModels(settings) {
       ...NVIDIA_FREE_TIER_MODELS.map((m) => ({ ...m, provider: "nvidia" })),
       ...extraNim,
     ].filter((m) => (seen.has(m.id) ? false : (seen.add(m.id), true)));
-    groups.push({
+    return {
       id: "nvidia",
       label: "NVIDIA NIM (Free Tier)",
+      category: "nvidia",
       online: true,
       models: nimModels,
-    });
+    };
   }
 
-  // 6. All OTHER API-key providers — strictly use user-entered Model IDs ONLY!
+  if (serverNvidiaConfigured) {
+    status.nvidia = { online: true, detail: "Free Tier Ready (Gizmo Server)" };
+    const baseList =
+      Array.isArray(serverNvidiaModels) && serverNvidiaModels.length > 0
+        ? serverNvidiaModels.slice(0, 25)
+        : NVIDIA_FREE_TIER_MODELS;
+    const seen = new Set();
+    const nimModels = baseList
+      .map((m) => ({
+        id: `nvidia:${m.id}`,
+        label: m.label || m.id,
+        provider: "gizmo",
+        gizmoProvider: "nvidia",
+        rawModel: m.id,
+        vision: typeof m.vision === "boolean" ? m.vision : looksVisionCapable(m.id),
+      }))
+      .filter((m) => (seen.has(m.id) ? false : (seen.add(m.id), true)));
+    return {
+      id: "nvidia",
+      label: "NVIDIA NIM (Free Tier)",
+      category: "nvidia",
+      online: true,
+      models: nimModels,
+    };
+  }
+
+  return null;
+}
+
+function buildDirectApiKeyGroups(settings, customModels) {
+  const out = [];
   const explicitProviders = [
     { id: "openai", label: "OpenAI (Your Model IDs)", hasKey: Boolean(settings.openaiApiKey) },
     { id: "anthropic", label: "Anthropic Claude (Your Model IDs)", hasKey: Boolean(settings.anthropicApiKey) },
@@ -310,9 +390,10 @@ async function discoverModels(settings) {
   for (const ep of explicitProviders) {
     if (!ep.hasKey) continue;
     const ids = Array.isArray(customModels[ep.id]) ? customModels[ep.id] : [];
-    groups.push({
+    out.push({
       id: ep.id,
       label: ep.label,
+      category: "direct",
       online: true,
       needsModelId: ids.length === 0,
       models: ids.map((id) => ({
@@ -323,8 +404,537 @@ async function discoverModels(settings) {
       })),
     });
   }
+  return out;
+}
 
-  return { groups, status };
+async function discoverModels(settings) {
+  const customModels = settings.providerModels || {};
+  const gizmoBase = cleanBaseUrl(settings.gizmoServerUrl);
+  const hasToken = Boolean(String(settings.gizmoToken || "").trim());
+  let resolvedUsername = String(settings.gizmoUsername || "").trim();
+  let resolvedRole = normalizeGizmoRole(settings.gizmoRole);
+
+  const status = {
+    gizmo: { online: false, authenticated: false, role: "", username: "", detail: "" },
+    ollama: { online: false, detail: "" },
+    llama: { online: false, detail: "" },
+    lmstudio: { online: false, detail: "" },
+    nvidia: {
+      online: Boolean(settings.nvidiaApiKey),
+      detail: settings.nvidiaApiKey ? "Free Tier Ready" : "No key",
+    },
+  };
+
+  // Always probe local PC runtimes directly on this machine
+  const localGroupsPromise = probeLocalRuntimes(settings, status);
+
+  // ── Case 1: NOT signed in to Gizmo ─────────────────────────────────────────
+  if (!hasToken) {
+    status.gizmo = {
+      online: false,
+      authenticated: false,
+      role: "",
+      username: "",
+      detail: "Sign in required",
+    };
+    const localGroups = await localGroupsPromise;
+    const nvidiaGroup = buildNvidiaGroup({
+      settings,
+      customModels,
+      serverNvidiaConfigured: false,
+      serverNvidiaModels: [],
+      status,
+    });
+    const directGroups = buildDirectApiKeyGroups(settings, customModels);
+    const groups = [...localGroups, ...(nvidiaGroup ? [nvidiaGroup] : []), ...directGroups];
+
+    return {
+      groups,
+      status,
+      authRequired: true,
+      auth: {
+        authenticated: false,
+        username: "",
+        role: "",
+        isAdmin: false,
+        serverOnline: false,
+      },
+    };
+  }
+
+  // If signed in with a token but role isn't cached yet, verify via /api/me (least-privilege default: "user")
+  let serverOnline = false;
+  let tokenRejected = false;
+  if (!resolvedRole && gizmoBase) {
+    const me = await probeJson(`${gizmoBase}/api/me`, { headers: gizmoHeaders(settings) }, 3000);
+    if (me.ok && me.data) {
+      serverOnline = true;
+      resolvedUsername = me.data.username || resolvedUsername;
+      resolvedRole = normalizeGizmoRole(me.data.role) || "user";
+    } else if (me.status === 401 || me.status === 403) {
+      serverOnline = true;
+      tokenRejected = true;
+    } else {
+      if (typeof me.status === "number") serverOnline = true;
+      resolvedRole = "user";
+    }
+  }
+
+  if (tokenRejected) {
+    status.gizmo = {
+      online: true,
+      authenticated: false,
+      role: "",
+      username: "",
+      detail: "Session expired — sign in again",
+    };
+    const localGroups = await localGroupsPromise;
+    const nvidiaGroup = buildNvidiaGroup({
+      settings,
+      customModels,
+      serverNvidiaConfigured: false,
+      serverNvidiaModels: [],
+      status,
+    });
+    const directGroups = buildDirectApiKeyGroups(settings, customModels);
+    return {
+      groups: [...localGroups, ...(nvidiaGroup ? [nvidiaGroup] : []), ...directGroups],
+      status,
+      authRequired: true,
+      auth: {
+        authenticated: false,
+        username: "",
+        role: "",
+        isAdmin: false,
+        serverOnline: true,
+      },
+    };
+  }
+
+  const isAdmin = resolvedRole === "admin";
+  let serverNvidiaConfigured = false;
+  let serverNvidiaModels = [];
+  let gizmoHomeGroup = null;
+  let gizmoAccountGroup = null;
+  let authRequired = false;
+  let authenticated = true;
+
+  if (gizmoBase) {
+    if (isAdmin) {
+      // ── Case 2: Signed in as ADMIN ─────────────────────────────────────────
+      const [modelsRes, catalogRes, cliProvRes] = await Promise.all([
+        probeJson(`${gizmoBase}/api/models`, { headers: gizmoHeaders(settings) }, 3500),
+        probeJson(`${gizmoBase}/api/providers/catalog`, { headers: gizmoHeaders(settings) }, 3500),
+        probeJson(`${gizmoBase}/api/cli/providers`, { headers: gizmoHeaders(settings) }, 3500),
+      ]);
+
+      const anyOk = Boolean(modelsRes.ok || catalogRes.ok || cliProvRes.ok);
+      const anyStatus =
+        typeof modelsRes.status === "number" ||
+        typeof catalogRes.status === "number" ||
+        typeof cliProvRes.status === "number";
+      const allUnauthorized =
+        !anyOk &&
+        [modelsRes.status, catalogRes.status, cliProvRes.status]
+          .filter((s) => typeof s === "number")
+          .every((s) => s === 401 || s === 403);
+
+      serverOnline = serverOnline || anyOk || anyStatus;
+
+      if (allUnauthorized && anyStatus) {
+        authRequired = true;
+        authenticated = false;
+        status.gizmo = {
+          online: true,
+          authenticated: false,
+          role: "",
+          username: "",
+          detail: "Session expired — sign in again",
+        };
+      } else if (anyOk) {
+        status.gizmo = {
+          online: true,
+          authenticated: true,
+          role: "admin",
+          username: resolvedUsername,
+          detail: gizmoBase,
+        };
+
+        const homeModels = [];
+        const homeSeen = new Set();
+        const addHomeModel = (entry) => {
+          if (!entry?.id || homeSeen.has(entry.id)) return;
+          homeSeen.add(entry.id);
+          homeModels.push(entry);
+        };
+
+        // 1a. All GGUF models from /api/models (e.g. Qwen models on Home PC GPU)
+        if (modelsRes.ok && modelsRes.data) {
+          const localList = Array.isArray(modelsRes.data.models)
+            ? modelsRes.data.models
+            : Array.isArray(modelsRes.data)
+              ? modelsRes.data
+              : [];
+          for (const m of localList.slice(0, 40)) {
+            const rawId = String(
+              typeof m === "string" ? m : m.filename || m.id || m.name || "",
+            ).trim();
+            if (!rawId) continue;
+            const rawLabel = String(
+              typeof m === "string" ? m : m.label || m.name || m.filename || rawId,
+            ).trim();
+            const loaded = Boolean(typeof m === "object" && m?.loaded);
+            const vision =
+              typeof m === "object" && m !== null && typeof m.vision === "boolean"
+                ? m.vision
+                : looksVisionCapable(rawId);
+            addHomeModel({
+              id: `local:${rawId}`,
+              label: `${rawLabel}${loaded ? " · Loaded" : ""} (Home PC)`,
+              provider: "gizmo",
+              gizmoProvider: "local",
+              rawModel: rawId,
+              vision,
+              loaded,
+              tag: "Home GPU",
+            });
+          }
+        }
+
+        // 1b. Muse models + Account Cloud Providers from /api/providers/catalog & /api/cli/providers
+        const accountModels = [];
+        const accountSeen = new Set();
+        const addAccountModel = (entry) => {
+          if (!entry?.id || homeSeen.has(entry.id) || accountSeen.has(entry.id)) return;
+          accountSeen.add(entry.id);
+          accountModels.push(entry);
+        };
+
+        const catalogData = catalogRes.ok && catalogRes.data ? catalogRes.data : null;
+        const catalogProviders = Array.isArray(catalogData?.providers) ? catalogData.providers : [];
+
+        // Extract Muse models from opencode & xkiro into Home PC Models (Admin · Qwen & Muse)
+        const opencodeMeta = catalogProviders.find((p) => p.id === "opencode");
+        const opencodeModels = extractCatalogModels(catalogData, "opencode", opencodeMeta);
+        if (opencodeModels.length && (!opencodeMeta || opencodeMeta.configured || opencodeMeta.enabled !== false)) {
+          for (const m of opencodeModels) {
+            if (isMuseModel(m.id, m.label)) {
+              addHomeModel({
+                id: `opencode:${m.id}`,
+                label: m.label,
+                provider: "gizmo",
+                gizmoProvider: "opencode",
+                rawModel: m.id,
+                vision: m.vision,
+                tag: "Muse",
+              });
+            }
+          }
+        }
+
+        const xkiroMeta = catalogProviders.find((p) => p.id === "xkiro");
+        const xkiroCatalogModels = extractCatalogModels(catalogData, "xkiro", xkiroMeta);
+        if (xkiroCatalogModels.length && (!xkiroMeta || xkiroMeta.configured || xkiroMeta.enabled)) {
+          for (const m of xkiroCatalogModels) {
+            if (isMuseModel(m.id, m.label)) {
+              addHomeModel({
+                id: `xkiro:${m.id}`,
+                label: m.label,
+                provider: "gizmo",
+                gizmoProvider: "xkiro",
+                rawModel: m.id,
+                vision: m.vision,
+                tag: "Muse",
+              });
+            }
+          }
+        }
+
+        // Also check /api/cli/providers for Muse models (opencode/xkiro) before Account Cloud Providers
+        const cliProviders =
+          cliProvRes.ok && Array.isArray(cliProvRes.data?.providers) ? cliProvRes.data.providers : [];
+        for (const p of cliProviders) {
+          const pid = String(p?.id || "").trim().toLowerCase();
+          if (pid === "opencode" || pid === "xkiro") {
+            for (const m of (p.models || []).slice(0, 30)) {
+              const mid = typeof m === "string" ? m : m?.id;
+              const mlabel = typeof m === "string" ? m : m?.label || m?.id;
+              if (!mid || !isMuseModel(mid, mlabel)) continue;
+              addHomeModel({
+                id: `${pid}:${mid}`,
+                label: mlabel,
+                provider: "gizmo",
+                gizmoProvider: pid,
+                rawModel: mid,
+                vision: typeof m === "object" && typeof m.vision === "boolean" ? m.vision : looksVisionCapable(mid),
+                tag: "Muse",
+              });
+            }
+          }
+        }
+
+        // Account Cloud Providers & Server NVIDIA from /api/providers/catalog
+        for (const p of catalogProviders) {
+          const pid = String(p?.id || "").trim().toLowerCase();
+          if (!pid || pid === "local") continue;
+          const isConfigured = Boolean(p.configured);
+          const isEnabled = Boolean(p.enabled);
+
+          if (pid === "nvidia") {
+            if (isConfigured || isEnabled) {
+              serverNvidiaConfigured = true;
+              serverNvidiaModels = extractCatalogModels(catalogData, "nvidia", p);
+            }
+            continue;
+          }
+
+          if (pid === "opencode") {
+            if (isConfigured || isEnabled) {
+              for (const m of opencodeModels.slice(0, 20)) {
+                addAccountModel({
+                  id: `opencode:${m.id}`,
+                  label: `${m.label} (${p.name || "OpenCode Zen"})`,
+                  provider: "gizmo",
+                  gizmoProvider: "opencode",
+                  rawModel: m.id,
+                  vision: m.vision,
+                });
+              }
+            }
+            continue;
+          }
+
+          if (pid === "xkiro") {
+            if (isConfigured || isEnabled) {
+              for (const m of xkiroCatalogModels.slice(0, 25)) {
+                addAccountModel({
+                  id: `xkiro:${m.id}`,
+                  label: `${m.label} (${p.name || "Admin Perfs"})`,
+                  provider: "gizmo",
+                  gizmoProvider: "xkiro",
+                  rawModel: m.id,
+                  vision: m.vision,
+                });
+              }
+            }
+            continue;
+          }
+
+          if (!isConfigured) continue;
+          const provModels = extractCatalogModels(catalogData, pid, p);
+          for (const m of provModels.slice(0, 25)) {
+            addAccountModel({
+              id: `${pid}:${m.id}`,
+              label: `${m.label} (${p.name || pid})`,
+              provider: "gizmo",
+              gizmoProvider: pid,
+              rawModel: m.id,
+              vision: m.vision,
+            });
+          }
+        }
+
+        // Merge any remaining providers from /api/cli/providers (e.g. xkiro Admin Perfs, account providers)
+        for (const p of cliProviders) {
+          const pid = String(p?.id || "").trim().toLowerCase();
+          if (!pid || pid === "local") continue;
+          if (pid === "nvidia") {
+            serverNvidiaConfigured = true;
+            if (!serverNvidiaModels.length && Array.isArray(p.models)) {
+              serverNvidiaModels = p.models
+                .map((m) => ({
+                  id: typeof m === "string" ? m : m?.id,
+                  label: typeof m === "string" ? m : m?.label || m?.id,
+                  vision: typeof m === "object" && typeof m.vision === "boolean" ? m.vision : looksVisionCapable(m?.id || m),
+                }))
+                .filter((m) => m.id);
+            }
+            continue;
+          }
+          for (const m of (p.models || []).slice(0, 25)) {
+            const mid = typeof m === "string" ? m : m?.id;
+            const mlabel = typeof m === "string" ? m : m?.label || m?.id;
+            if (!mid) continue;
+            addAccountModel({
+              id: `${pid}:${mid}`,
+              label: `${mlabel} (${p.label || p.name || pid})`,
+              provider: "gizmo",
+              gizmoProvider: pid,
+              rawModel: mid,
+              vision: typeof m === "object" && typeof m.vision === "boolean" ? m.vision : looksVisionCapable(mid),
+            });
+          }
+        }
+
+        // Include Gizmo Home Auto at the end of Home PC group when home/admin server is online
+        if (homeModels.length > 0) {
+          addHomeModel({
+            id: "auto",
+            label: "Gizmo Home Auto",
+            provider: "gizmo",
+            gizmoProvider: "local",
+            rawModel: "",
+            vision: true,
+            tag: "Auto",
+          });
+          gizmoHomeGroup = {
+            id: "gizmo-home",
+            label: "Home PC Models (Admin · Qwen & Muse)",
+            category: "admin",
+            adminOnly: true,
+            online: true,
+            models: homeModels,
+          };
+        }
+
+        if (accountModels.length > 0) {
+          gizmoAccountGroup = {
+            id: "gizmo-account",
+            label: "Account Cloud Providers",
+            category: "account",
+            online: true,
+            models: accountModels,
+          };
+        }
+      } else {
+        status.gizmo = {
+          online: false,
+          authenticated: true,
+          role: "admin",
+          username: resolvedUsername,
+          detail: "Offline",
+        };
+      }
+    } else {
+      // ── Case 3: Signed in as NON-ADMIN user ────────────────────────────────
+      // NEVER call /api/models or /api/cli/providers; strictly filter out Home GPU, xKiro, and Muse.
+      const catalogRes = await probeJson(
+        `${gizmoBase}/api/providers/catalog`,
+        { headers: gizmoHeaders(settings) },
+        3500,
+      );
+      serverOnline = serverOnline || catalogRes.ok || typeof catalogRes.status === "number";
+
+      if (catalogRes.status === 401 || catalogRes.status === 403) {
+        authRequired = true;
+        authenticated = false;
+        status.gizmo = {
+          online: true,
+          authenticated: false,
+          role: "",
+          username: "",
+          detail: "Session expired — sign in again",
+        };
+      } else if (catalogRes.ok && catalogRes.data) {
+        status.gizmo = {
+          online: true,
+          authenticated: true,
+          role: "user",
+          username: resolvedUsername,
+          detail: gizmoBase,
+        };
+
+        const catalogData = catalogRes.data;
+        const catalogProviders = Array.isArray(catalogData.providers) ? catalogData.providers : [];
+        const accountModels = [];
+        const accountSeen = new Set();
+
+        for (const p of catalogProviders) {
+          const pid = String(p?.id || "").trim().toLowerCase();
+          if (!pid) continue;
+          // Strictly exclude Home PC GPU, Admin Perfs (xkiro), and Admin Muse (opencode)
+          if (ADMIN_ONLY_GIZMO_PROVIDERS.has(pid)) continue;
+          if (String(p.scope || "").toLowerCase() === "admin") continue;
+
+          if (pid === "nvidia") {
+            if (p.configured || p.enabled) {
+              serverNvidiaConfigured = true;
+              serverNvidiaModels = extractCatalogModels(catalogData, "nvidia", p).filter(
+                (m) => !isMuseModel(m.id, m.label),
+              );
+            }
+            continue;
+          }
+
+          if (!p.configured) continue;
+          const provModels = extractCatalogModels(catalogData, pid, p);
+          for (const m of provModels.slice(0, 25)) {
+            if (isMuseModel(m.id, m.label)) continue;
+            const fullId = `${pid}:${m.id}`;
+            if (accountSeen.has(fullId)) continue;
+            accountSeen.add(fullId);
+            accountModels.push({
+              id: fullId,
+              label: `${m.label} (${p.name || pid})`,
+              provider: "gizmo",
+              gizmoProvider: pid,
+              rawModel: m.id,
+              vision: m.vision,
+            });
+          }
+        }
+
+        if (accountModels.length > 0) {
+          gizmoAccountGroup = {
+            id: "gizmo-account",
+            label: "Account Cloud Providers",
+            category: "account",
+            online: true,
+            models: accountModels,
+          };
+        }
+      } else {
+        status.gizmo = {
+          online: false,
+          authenticated: true,
+          role: "user",
+          username: resolvedUsername,
+          detail: "Offline",
+        };
+      }
+    }
+  }
+
+  const localGroups = await localGroupsPromise;
+  const nvidiaGroup = buildNvidiaGroup({
+    settings,
+    customModels,
+    serverNvidiaConfigured: authenticated && serverNvidiaConfigured,
+    serverNvidiaModels: authenticated ? serverNvidiaModels : [],
+    status,
+  });
+  const directGroups = buildDirectApiKeyGroups(settings, customModels);
+
+  // Order groups cleanly by role:
+  // Admin: 1. Home PC (Qwen & Muse) -> 2. Local PC Runtimes -> 3. Account Cloud -> 4. NVIDIA NIM -> 5. Direct API Keys
+  // User:  1. NVIDIA NIM (Free Tier) -> 2. Account Cloud -> 3. Direct API Keys -> 4. Local PC Runtimes
+  const groups = isAdmin
+    ? [
+        ...(gizmoHomeGroup ? [gizmoHomeGroup] : []),
+        ...localGroups,
+        ...(gizmoAccountGroup ? [gizmoAccountGroup] : []),
+        ...(nvidiaGroup ? [nvidiaGroup] : []),
+        ...directGroups,
+      ]
+    : [
+        ...(nvidiaGroup ? [nvidiaGroup] : []),
+        ...(gizmoAccountGroup ? [gizmoAccountGroup] : []),
+        ...directGroups,
+        ...localGroups,
+      ];
+
+  return {
+    groups,
+    status,
+    authRequired,
+    auth: {
+      authenticated,
+      username: authenticated ? resolvedUsername : "",
+      role: authenticated ? resolvedRole || "user" : "",
+      isAdmin: authenticated && isAdmin,
+      serverOnline,
+    },
+  };
 }
 
 function formatOpenAIMessages(messages) {
@@ -535,50 +1145,61 @@ async function streamGemini({ apiKey, model, messages, effort, onToken, signal }
   return text;
 }
 
-async function streamGizmoServer({ settings, model, messages, effort, onToken, signal }) {
-  const base = cleanBaseUrl(settings.gizmoServerUrl);
-  if (!base) throw new Error("Gizmo server URL is not configured");
-  const profile = EFFORT_PROFILES[effort] || EFFORT_PROFILES.medium;
-
-  let gizmoProvider = "local";
-  let gizmoModel = "";
-  if (model && model !== "auto" && model.includes(":")) {
-    const idx = model.indexOf(":");
-    gizmoProvider = model.slice(0, idx);
-    gizmoModel = model.slice(idx + 1);
-  } else if (model && model !== "auto") {
-    gizmoModel = model;
+function formatRawChatMessages(messages) {
+  const out = [];
+  for (const m of Array.isArray(messages) ? messages : []) {
+    const role = m?.role === "system" || m?.role === "assistant" ? m.role : "user";
+    let content = "";
+    if (typeof m?.content === "string") {
+      content = m.content;
+    } else if (Array.isArray(m?.content)) {
+      content = m.content
+        .map((part) => (typeof part === "string" ? part : part?.text || ""))
+        .filter(Boolean)
+        .join("\n");
+    } else if (m?.content != null) {
+      content = String(m.content);
+    }
+    if (!content.trim() && role !== "system") continue;
+    out.push({ role, content });
   }
+  return out;
+}
 
-  const resp = await fetch(`${base}/api/raw/chat`, {
-    method: "POST",
-    headers: gizmoHeaders(settings, { "X-Gizmo-Client": "gizmo-desktop" }),
-    body: JSON.stringify({
-      provider: gizmoProvider,
-      model: gizmoModel || undefined,
-      routing: gizmoProvider !== "local" ? "selected-provider" : undefined,
-      messages: formatOpenAIMessages(messages),
-      max_tokens: profile.maxTokens,
-      temperature: profile.temperature,
-      effort,
-      stream: true,
-    }),
-    signal,
-  });
-  if (!resp.ok) {
-    const errText = await resp.text().catch(() => "");
-    throw new Error(
-      `Gizmo Server error (HTTP ${resp.status}): ${errText.slice(0, 260)}. Check sign-in or select another provider/local model.`,
-    );
+function buildGizmoChatStreamPrompt(messages) {
+  const normalized = formatRawChatMessages(messages);
+  if (!normalized.length) return "";
+  if (normalized.length === 1 && normalized[0].role === "user") {
+    return normalized[0].content;
   }
+  const sysParts = normalized.filter((m) => m.role === "system").map((m) => m.content.trim()).filter(Boolean);
+  const turns = normalized.filter((m) => m.role !== "system");
+  const sections = [];
+  if (sysParts.length) {
+    sections.push(`[System instructions]\n${sysParts.join("\n\n")}`);
+  }
+  if (turns.length === 1 && turns[0].role === "user") {
+    sections.push(turns[0].content);
+  } else if (turns.length > 0) {
+    const transcript = turns
+      .map((t) => `${t.role === "assistant" ? "Assistant" : "User"}: ${t.content}`)
+      .join("\n\n");
+    sections.push(transcript);
+  }
+  return sections.join("\n\n").trim();
+}
+
+async function readGizmoResponse(resp, onToken) {
   const ct = resp.headers.get("content-type") || "";
   if (!ct.includes("text/event-stream")) {
-    const data = await resp.json();
+    const data = await resp.json().catch(() => ({}));
+    if (data?.error) throw new Error(String(data.error));
     const text = data.reply || data.content || data?.choices?.[0]?.message?.content || "";
     if (text && onToken) onToken(text);
     return text;
   }
   let full = "";
+  let streamError = "";
   const reader = resp.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
@@ -595,22 +1216,137 @@ async function streamGizmoServer({ settings, model, messages, effort, onToken, s
       if (!payload || payload === "[DONE]") continue;
       try {
         const json = JSON.parse(payload);
+        if (json?.error) {
+          streamError = String(json.error);
+          continue;
+        }
         const tok =
           json.token ??
           json.delta ??
           json?.choices?.[0]?.delta?.content ??
           json.content ??
           "";
-        if (tok) {
+        if (typeof tok === "string" && tok) {
           full += tok;
           if (onToken) onToken(tok);
         }
       } catch {
-        // Ignore
+        // Ignore non-JSON SSE keepalives or partial chunks
       }
     }
   }
+  if (!full && streamError) {
+    throw new Error(`Gizmo Server stream error: ${streamError}`);
+  }
   return full;
+}
+
+async function streamGizmoChatStream({ base, settings, gizmoProvider, gizmoModel, messages, effort, profile, onToken, signal }) {
+  const prompt = buildGizmoChatStreamPrompt(messages);
+  if (!prompt) throw new Error("Cannot send an empty prompt to Gizmo Server.");
+
+  const resp = await fetch(`${base}/api/chat/stream`, {
+    method: "POST",
+    headers: gizmoHeaders(settings, { "X-Gizmo-Client": "gizmo-desktop" }),
+    body: JSON.stringify({
+      prompt,
+      provider: gizmoProvider,
+      model: gizmoModel || "",
+      private: true,
+      max_tokens: profile.maxTokens,
+      thinking: effort === "high" || effort === "max",
+    }),
+    signal,
+  });
+  if (!resp.ok) {
+    const errText = await resp.text().catch(() => "");
+    throw new Error(
+      `Gizmo Server error (HTTP ${resp.status}): ${errText.slice(0, 260)}. Check sign-in or select another provider/local model.`,
+    );
+  }
+  return readGizmoResponse(resp, onToken);
+}
+
+async function streamGizmoServer({ settings, model, messages, effort, onToken, signal }) {
+  const base = cleanBaseUrl(settings.gizmoServerUrl);
+  if (!base) throw new Error("Gizmo server URL is not configured");
+  if (!String(settings.gizmoToken || "").trim()) {
+    throw new Error("Sign in to your Gizmo account first, or choose a local/API-key model.");
+  }
+
+  const profile = EFFORT_PROFILES[effort] || EFFORT_PROFILES.medium;
+  const isAdmin = normalizeGizmoRole(settings.gizmoRole) === "admin";
+  const rawModel = String(model || "auto").trim();
+
+  let gizmoProvider = isAdmin ? "local" : "nvidia";
+  let gizmoModel = "";
+  if (rawModel && rawModel !== "auto" && rawModel.includes(":")) {
+    const idx = rawModel.indexOf(":");
+    gizmoProvider = rawModel.slice(0, idx).trim().toLowerCase();
+    gizmoModel = rawModel.slice(idx + 1).trim();
+  } else if (rawModel && rawModel !== "auto") {
+    gizmoModel = rawModel;
+  }
+
+  // Non-admin accounts NEVER hit admin-only /api/raw/chat or Home PC / xKiro / Muse routes.
+  if (!isAdmin) {
+    if (ADMIN_ONLY_GIZMO_PROVIDERS.has(gizmoProvider)) {
+      throw new Error(
+        `Model "${rawModel}" requires an Admin Gizmo account. Select NVIDIA NIM (Free Tier), your connected account provider, or a local PC model.`,
+      );
+    }
+    return streamGizmoChatStream({
+      base,
+      settings,
+      gizmoProvider,
+      gizmoModel,
+      messages,
+      effort,
+      profile,
+      onToken,
+      signal,
+    });
+  }
+
+  // Admin accounts route strictly through /api/raw/chat (supports local:<gguf>, opencode:<muse>, xkiro:<id>, nvidia:<id>, etc.)
+  const resp = await fetch(`${base}/api/raw/chat`, {
+    method: "POST",
+    headers: gizmoHeaders(settings, { "X-Gizmo-Client": "gizmo-desktop" }),
+    body: JSON.stringify({
+      provider: gizmoProvider,
+      model: gizmoModel || undefined,
+      routing: gizmoProvider !== "local" ? "selected-provider" : undefined,
+      messages: formatRawChatMessages(messages),
+      max_tokens: profile.maxTokens,
+      temperature: profile.temperature,
+      effort,
+      stream: true,
+    }),
+    signal,
+  });
+
+  if (!resp.ok) {
+    const errText = await resp.text().catch(() => "");
+    // If role changed on the server and /api/raw/chat returned admin-only 403 for an allowed cloud provider, fall back cleanly to /api/chat/stream
+    if (resp.status === 403 && !ADMIN_ONLY_GIZMO_PROVIDERS.has(gizmoProvider)) {
+      return streamGizmoChatStream({
+        base,
+        settings,
+        gizmoProvider,
+        gizmoModel,
+        messages,
+        effort,
+        profile,
+        onToken,
+        signal,
+      });
+    }
+    throw new Error(
+      `Gizmo Server error (HTTP ${resp.status}): ${errText.slice(0, 260)}. Check sign-in or select another provider/local model.`,
+    );
+  }
+
+  return readGizmoResponse(resp, onToken);
 }
 
 async function chatCompletion({
@@ -752,8 +1488,10 @@ module.exports = {
   NVIDIA_FREE_TIER_MODELS,
   EFFORT_PROFILES,
   cleanBaseUrl,
+  normalizeGizmoRole,
   gizmoHeaders,
   loginGizmo,
+  checkGizmoAuth,
   syncKeysToGizmoWeb,
   discoverModels,
   chatCompletion,

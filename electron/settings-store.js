@@ -16,6 +16,7 @@ const DEFAULT_SETTINGS = {
   // Connections
   gizmoServerUrl: "http://127.0.0.1:7861",
   gizmoUsername: "",
+  gizmoRole: "", // "admin" | "user" | ""
   ollamaUrl: "http://127.0.0.1:11434",
   llamaServerUrl: "http://127.0.0.1:8080",
   lmStudioUrl: "http://127.0.0.1:1234",
@@ -69,8 +70,8 @@ const DEFAULT_SETTINGS = {
 
   // Appearance & Motion
   appearance: {
-    theme: "obsidian", // obsidian | graphite | paper
-    accent: "emerald", // emerald | cyan | amber | rose
+    theme: "gizmo", // gizmo | obsidian | light
+    accent: "cyan", // cyan | emerald | amber | rose
     motion: "full", // full | reduced
     fontSize: 14,
   },
@@ -100,10 +101,20 @@ function deepMerge(base, patch) {
   return out;
 }
 
+function normalizeGizmoRole(role) {
+  const r = String(role || "").trim().toLowerCase();
+  if (r === "admin") return "admin";
+  if (r) return "user";
+  return "";
+}
+
 function stripSecrets(obj) {
   const clean = { ...obj };
   for (const key of SECRET_KEYS) delete clean[key];
   delete clean.secrets;
+  if (Object.hasOwn(clean, "gizmoRole")) {
+    clean.gizmoRole = normalizeGizmoRole(clean.gizmoRole);
+  }
   return clean;
 }
 
@@ -211,6 +222,7 @@ module.exports = {
   SETTINGS_PATH,
   SESSIONS_PATH,
   DEFAULT_SETTINGS,
+  normalizeGizmoRole,
   loadSettings,
   loadPublicSettings,
   saveSettings,

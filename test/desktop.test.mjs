@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -254,5 +255,451 @@ test("API keys are encrypted at rest, never stored in plaintext settings.json, a
     assert.equal(sky.to_x, 700);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+async function startMockServer(handler) {
+  const requests = [];
+  const server = http.createServer((req, res) => {
+    const chunks = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", () => {
+      const rawBody = Buffer.concat(chunks).toString("utf8");
+      let jsonBody = null;
+      try {
+        jsonBody = rawBody ? JSON.parse(rawBody) : null;
+      } catch {
+        jsonBody = null;
+      }
+      const record = {
+        method: req.method,
+        url: req.url,
+        headers: req.headers,
+        body: jsonBody,
+      };
+      requests.push(record);
+      handler(record, res);
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+  return {
+    url: `http://127.0.0.1:${port}`,
+    requests,
+    close: () => new Promise((resolve) => server.close(resolve)),
+  };
+}
+
+function createGizmoMockHandler() {
+  return (req, res) => {
+    const token =
+      req.headers["x-auth-token"] ||
+      String(req.headers.authorization || "").replace(/^Bearer\s+/i, "");
+
+    if (req.url === "/api/login" && req.method === "POST") {
+      if (req.body?.username === "Leon") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ token: "tok-admin", username: "Leon", role: "admin" }));
+        return;
+      }
+      if (req.body?.username === "GuestNoRole") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ token: "tok-user-me", username: "GuestNoRole" }));
+        return;
+      }
+      res.writeHead(401, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "Invalid credentials" }));
+      return;
+    }
+
+    if (req.url === "/api/me") {
+      if (token === "tok-admin") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ username: "Leon", role: "admin" }));
+        return;
+      }
+      if (token === "tok-user" || token === "tok-user-me") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ username: "Guest", role: "user" }));
+        return;
+      }
+      res.writeHead(401, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "Unauthorized" }));
+      return;
+    }
+
+    if (req.url === "/api/models") {
+      if (token !== "tok-admin") {
+        res.writeHead(403, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "Admin required" }));
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          models: [
+            { filename: "Qwen3-32B-Instruct-Q4_K_M.gguf", label: "Qwen3 32B", loaded: true },
+            { filename: "Qwen2.5-VL-7B-Q8_0.gguf", label: "Qwen2.5 VL 7B", vision: true },
+          ],
+        }),
+      );
+      return;
+    }
+
+    if (req.url === "/api/providers/catalog") {
+      if (token !== "tok-admin" && token !== "tok-user") {
+        res.writeHead(401, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "Unauthorized" }));
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          providers: [
+            { id: "local", name: "Home GPU", configured: true, enabled: true, scope: "admin" },
+            { id: "opencode", name: "OpenCode Zen", configured: true, enabled: true },
+            { id: "xkiro", name: "Admin Perfs", configured: true, enabled: true, scope: "admin" },
+            { id: "secretadmin", name: "Internal Admin", configured: true, enabled: true, scope: "admin" },
+            { id: "nvidia", name: "NVIDIA NIM", configured: true, enabled: true },
+            { id: "openai", name: "OpenAI", configured: true, enabled: true },
+          ],
+          opencode: {
+            models: [
+              { id: "muse-spark-v2", label: "Muse Spark v2", vision: true },
+              { id: "zen-coder", label: "Zen Coder", vision: false },
+            ],
+          },
+          xkiro: {
+            models: [
+              { id: "muse-pro", label: "Muse Pro", vision: true },
+              { id: "claude-sonnet-admin", label: "Claude Sonnet Admin", vision: true },
+            ],
+          },
+          secretadmin: {
+            models: [{ id: "admin-only-model", label: "Admin Only Model" }],
+          },
+          nvidia: {
+            models: [
+              { id: "meta/llama-3.3-70b-instruct", label: "Llama 3.3 70B (NIM)" },
+              { id: "qwen/qwen2.5-coder-32b-instruct", label: "Qwen 2.5 Coder 32B (NIM)" },
+            ],
+          },
+          openai: {
+            models: [{ id: "gpt-4o-account", label: "GPT-4o Account" }],
+          },
+        }),
+      );
+      return;
+    }
+
+    if (req.url === "/api/cli/providers") {
+      if (token !== "tok-admin") {
+        res.writeHead(403, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "Admin required" }));
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          providers: [
+            {
+              id: "opencode",
+              label: "OpenCode",
+              models: [{ id: "muse-cli-ultra", label: "Muse CLI Ultra" }],
+            },
+          ],
+        }),
+      );
+      return;
+    }
+
+    if (req.url === "/api/raw/chat" && req.method === "POST") {
+      if (token !== "tok-admin") {
+        res.writeHead(403, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "Admin only endpoint" }));
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.write(
+        `data: ${JSON.stringify({ token: `raw:${req.body.provider}:${req.body.model || "auto"}` })}\n\n`,
+      );
+      res.write("data: [DONE]\n\n");
+      res.end();
+      return;
+    }
+
+    if (req.url === "/api/chat/stream" && req.method === "POST") {
+      if (token !== "tok-admin" && token !== "tok-user") {
+        res.writeHead(401, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "Unauthorized" }));
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.write(
+        `data: ${JSON.stringify({ token: `stream:${req.body.provider}:${req.body.model || "default"}` })}\n\n`,
+      );
+      res.write("data: [DONE]\n\n");
+      res.end();
+      return;
+    }
+
+    res.writeHead(404, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: "Not found" }));
+  };
+}
+
+test("signed-out state returns authRequired: true, never calls server model endpoints, and leaks zero server/admin models", async () => {
+  const gizmoServer = await startMockServer(createGizmoMockHandler());
+  const ollamaServer = await startMockServer((req, res) => {
+    if (req.url === "/api/tags") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ models: [{ name: "llama3.2:latest" }] }));
+      return;
+    }
+    res.writeHead(404).end();
+  });
+
+  try {
+    const discovered = await providerClient.discoverModels({
+      gizmoServerUrl: gizmoServer.url,
+      gizmoToken: "",
+      gizmoRole: "",
+      ollamaUrl: ollamaServer.url,
+      llamaServerUrl: "",
+      lmStudioUrl: "",
+      nvidiaApiKey: "nvapi-local-test-key",
+      openaiApiKey: "sk-local-test-key",
+      providerModels: { openai: ["gpt-5-mini"] },
+    });
+
+    assert.equal(discovered.authRequired, true);
+    assert.equal(discovered.auth.authenticated, false);
+    assert.equal(discovered.auth.isAdmin, false);
+    assert.equal(gizmoServer.requests.length, 0, "Signed-out discovery must not query Gizmo server models");
+
+    const allModels = discovered.groups.flatMap((g) => g.models);
+    assert.ok(!discovered.groups.some((g) => g.id === "gizmo-home" || g.id === "gizmo-account"));
+    assert.ok(!allModels.some((m) => m.provider === "gizmo"));
+    assert.ok(!allModels.some((m) => /qwen3-32b|muse|xkiro/i.test(`${m.id} ${m.label}`)));
+
+    // Local PC Ollama, local NVIDIA NIM, and direct API key models still work while signed out
+    assert.ok(discovered.groups.some((g) => g.id === "ollama" && g.models[0].id === "llama3.2:latest"));
+    assert.ok(discovered.groups.some((g) => g.id === "nvidia" && g.models.every((m) => m.provider === "nvidia")));
+    assert.ok(discovered.groups.some((g) => g.id === "openai" && g.models[0].id === "gpt-5-mini"));
+  } finally {
+    await Promise.all([gizmoServer.close(), ollamaServer.close()]);
+  }
+});
+
+test("admin user receives Home PC Qwen/GGUF + Muse models + local runtimes + account providers and routes via /api/raw/chat", async () => {
+  const gizmoServer = await startMockServer(createGizmoMockHandler());
+  const ollamaServer = await startMockServer((req, res) => {
+    if (req.url === "/api/tags") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ models: [{ name: "qwen2.5-coder:14b" }] }));
+      return;
+    }
+    res.writeHead(404).end();
+  });
+  const dir = makeTempDir();
+
+  try {
+    // Login & role persistence
+    const loginRes = await providerClient.loginGizmo(gizmoServer.url, "Leon", "secret");
+    assert.equal(loginRes.username, "Leon");
+    assert.equal(loginRes.role, "admin");
+
+    settingsStore.saveSettings(
+      {
+        gizmoServerUrl: gizmoServer.url,
+        gizmoToken: loginRes.token,
+        gizmoUsername: loginRes.username,
+        gizmoRole: loginRes.role,
+        ollamaUrl: ollamaServer.url,
+        llamaServerUrl: "",
+        lmStudioUrl: "",
+      },
+      dir,
+    );
+    const pub = settingsStore.loadPublicSettings(dir);
+    assert.equal(pub.gizmoUsername, "Leon");
+    assert.equal(pub.gizmoRole, "admin");
+    assert.equal(pub.gizmoToken, undefined);
+
+    const full = settingsStore.loadSettings(dir);
+    const authCheck = await providerClient.checkGizmoAuth(full);
+    assert.equal(authCheck.authenticated, true);
+    assert.equal(authCheck.username, "Leon");
+    assert.equal(authCheck.role, "admin");
+    assert.equal(authCheck.serverOnline, true);
+
+    // Discovery
+    const discovered = await providerClient.discoverModels(full);
+    assert.equal(discovered.authRequired, false);
+    assert.equal(discovered.auth.authenticated, true);
+    assert.equal(discovered.auth.isAdmin, true);
+    assert.equal(discovered.auth.role, "admin");
+
+    const homeGroup = discovered.groups.find((g) => g.id === "gizmo-home");
+    assert.ok(homeGroup, "Admin must receive gizmo-home group");
+    assert.equal(homeGroup.adminOnly, true);
+    const homeIds = homeGroup.models.map((m) => m.id);
+    assert.ok(homeIds.includes("local:Qwen3-32B-Instruct-Q4_K_M.gguf"), "Admin gets Home PC Qwen GGUF");
+    assert.ok(homeIds.includes("local:Qwen2.5-VL-7B-Q8_0.gguf"), "Admin gets Home PC Vision GGUF");
+    assert.ok(homeIds.includes("opencode:muse-spark-v2"), "Admin gets OpenCode Muse model");
+    assert.ok(homeIds.includes("xkiro:muse-pro"), "Admin gets xKiro Muse model");
+    assert.ok(homeIds.includes("opencode:muse-cli-ultra"), "Admin gets CLI Muse model");
+    assert.ok(homeIds.includes("auto"), "Admin gets Gizmo Home Auto");
+
+    const ollamaGroup = discovered.groups.find((g) => g.id === "ollama");
+    assert.ok(ollamaGroup && ollamaGroup.models[0].id === "qwen2.5-coder:14b");
+
+    const accountGroup = discovered.groups.find((g) => g.id === "gizmo-account");
+    assert.ok(accountGroup, "Admin gets Account Cloud Providers");
+    assert.ok(accountGroup.models.some((m) => m.id === "openai:gpt-4o-account"));
+
+    const nimGroup = discovered.groups.find((g) => g.id === "nvidia");
+    assert.ok(nimGroup && nimGroup.models.some((m) => m.id === "nvidia:meta/llama-3.3-70b-instruct"));
+
+    // Strict routing via /api/raw/chat
+    const tokens = [];
+    const reply = await providerClient.chatCompletion({
+      settings: full,
+      provider: "gizmo",
+      model: "opencode:muse-spark-v2",
+      messages: [{ role: "user", content: "Hello Muse" }],
+      onToken: (t) => tokens.push(t),
+    });
+    assert.equal(reply, "raw:opencode:muse-spark-v2");
+    assert.deepEqual(tokens, ["raw:opencode:muse-spark-v2"]);
+    assert.ok(gizmoServer.requests.some((r) => r.url === "/api/raw/chat" && r.body.provider === "opencode"));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    await Promise.all([gizmoServer.close(), ollamaServer.close()]);
+  }
+});
+
+test("non-admin user NEVER receives Home PC Qwen/Muse/Admin models and routes cleanly via /api/chat/stream", async () => {
+  const gizmoServer = await startMockServer(createGizmoMockHandler());
+  const ollamaServer = await startMockServer((req, res) => {
+    if (req.url === "/api/tags") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ models: [{ name: "mistral:7b" }] }));
+      return;
+    }
+    res.writeHead(404).end();
+  });
+
+  try {
+    // Login fallback via /api/me when /api/login omits role
+    const loginRes = await providerClient.loginGizmo(gizmoServer.url, "GuestNoRole", "pw");
+    assert.equal(loginRes.role, "user");
+
+    gizmoServer.requests.length = 0;
+
+    const userSettings = {
+      gizmoServerUrl: gizmoServer.url,
+      gizmoToken: "tok-user",
+      gizmoUsername: "Guest",
+      gizmoRole: "user",
+      ollamaUrl: ollamaServer.url,
+      llamaServerUrl: "",
+      lmStudioUrl: "",
+      anthropicApiKey: "sk-ant-user-key",
+      providerModels: { anthropic: ["claude-sonnet-4-5"] },
+    };
+
+    const discovered = await providerClient.discoverModels(userSettings);
+    assert.equal(discovered.authRequired, false);
+    assert.equal(discovered.auth.authenticated, true);
+    assert.equal(discovered.auth.isAdmin, false);
+    assert.equal(discovered.auth.role, "user");
+
+    // Non-admin must NEVER call admin endpoints /api/models or /api/cli/providers
+    assert.ok(!gizmoServer.requests.some((r) => r.url === "/api/models"));
+    assert.ok(!gizmoServer.requests.some((r) => r.url === "/api/cli/providers"));
+
+    // Zero Home PC / Admin / Muse / xKiro / OpenCode models leaked
+    assert.ok(!discovered.groups.some((g) => g.id === "gizmo-home" || g.adminOnly));
+    const allModels = discovered.groups.flatMap((g) => g.models);
+    assert.ok(!allModels.some((m) => /^(local|opencode|xkiro|secretadmin):/i.test(m.id)));
+    assert.ok(!allModels.some((m) => /\bmuse\b|Qwen3-32B|claude-sonnet-admin|admin-only-model/i.test(`${m.id} ${m.label}`)));
+
+    // Receives NVIDIA NIM Free Tier (first), Account Cloud Providers, Direct API Keys, and Local PC runtimes
+    assert.equal(discovered.groups[0].id, "nvidia");
+    assert.ok(discovered.groups[0].models.some((m) => m.id === "nvidia:meta/llama-3.3-70b-instruct"));
+
+    const accountGroup = discovered.groups.find((g) => g.id === "gizmo-account");
+    assert.ok(accountGroup, "Non-admin receives their connected Account Cloud Providers");
+    assert.deepEqual(
+      accountGroup.models.map((m) => m.id),
+      ["openai:gpt-4o-account"],
+    );
+
+    const directAnthropic = discovered.groups.find((g) => g.id === "anthropic");
+    assert.ok(directAnthropic && directAnthropic.models[0].id === "claude-sonnet-4-5");
+
+    const localOllama = discovered.groups.find((g) => g.id === "ollama");
+    assert.ok(localOllama && localOllama.models[0].id === "mistral:7b");
+
+    // Non-admin Gizmo Server chat routes cleanly to /api/chat/stream (NOT admin-only /api/raw/chat)
+    gizmoServer.requests.length = 0;
+    const streamed = [];
+    const reply = await providerClient.chatCompletion({
+      settings: userSettings,
+      provider: "gizmo",
+      model: "nvidia:meta/llama-3.3-70b-instruct",
+      messages: [
+        { role: "system", content: "Be concise." },
+        { role: "user", content: "Explain event loop." },
+      ],
+      onToken: (t) => streamed.push(t),
+    });
+    assert.equal(reply, "stream:nvidia:meta/llama-3.3-70b-instruct");
+    assert.deepEqual(streamed, ["stream:nvidia:meta/llama-3.3-70b-instruct"]);
+    assert.ok(!gizmoServer.requests.some((r) => r.url === "/api/raw/chat"), "Non-admin must NOT hit /api/raw/chat");
+    const streamReq = gizmoServer.requests.find((r) => r.url === "/api/chat/stream");
+    assert.ok(streamReq, "Non-admin must route through /api/chat/stream");
+    assert.equal(streamReq.headers["x-gizmo-client"], "gizmo-desktop");
+    assert.equal(streamReq.body.private, true);
+    assert.equal(streamReq.body.provider, "nvidia");
+    assert.equal(streamReq.body.model, "meta/llama-3.3-70b-instruct");
+
+    // Non-admin "auto" defaults cleanly to nvidia via /api/chat/stream
+    const autoReply = await providerClient.chatCompletion({
+      settings: userSettings,
+      provider: "gizmo",
+      model: "auto",
+      messages: [{ role: "user", content: "Hi" }],
+    });
+    assert.equal(autoReply, "stream:nvidia:default");
+
+    // Non-admin trying admin-only models is rejected cleanly without hitting server
+    gizmoServer.requests.length = 0;
+    for (const forbidden of ["local:Qwen3-32B-Instruct-Q4_K_M.gguf", "opencode:muse-spark-v2", "xkiro:muse-pro"]) {
+      await assert.rejects(
+        () =>
+          providerClient.chatCompletion({
+            settings: userSettings,
+            provider: "gizmo",
+            model: forbidden,
+            messages: [{ role: "user", content: "Sneak in" }],
+          }),
+        /requires an Admin Gizmo account/,
+      );
+    }
+    assert.equal(gizmoServer.requests.length, 0);
+
+    // Expired/invalid token returns authRequired: true and leaks zero server models
+    const expired = await providerClient.discoverModels({
+      ...userSettings,
+      gizmoToken: "tok-expired",
+      gizmoRole: "user",
+    });
+    assert.equal(expired.authRequired, true);
+    assert.equal(expired.auth.authenticated, false);
+    assert.ok(!expired.groups.some((g) => g.models.some((m) => m.provider === "gizmo")));
+  } finally {
+    await Promise.all([gizmoServer.close(), ollamaServer.close()]);
   }
 });

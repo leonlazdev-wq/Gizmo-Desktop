@@ -14,27 +14,44 @@ import {
   Plus,
   Trash,
   Play,
+  Image,
+  VideoCamera,
+  MusicNotes,
+  Cube,
+  GameController,
+  GraduationCap,
+  CalendarBlank,
+  FolderSimple,
 } from "@phosphor-icons/react";
 
 const QUICK_TOOLS = [
-  { id: "web_search", label: "Web Search", icon: MagnifyingGlass, argKey: "query", placeholder: "Search the web..." },
+  { id: "web_search", label: "Web Search", icon: MagnifyingGlass, argKey: "query", placeholder: "Search the live web..." },
   { id: "calculator", label: "Calculator", icon: Calculator, argKey: "expression", placeholder: "e.g. sqrt(144) * 3.14159" },
   { id: "weather", label: "Weather", icon: CloudSun, argKey: "location", placeholder: "e.g. Stockholm" },
   { id: "wikipedia", label: "Wikipedia", icon: BookOpen, argKey: "query", placeholder: "e.g. Quantum computing" },
-  { id: "system_stats", label: "System Stats", icon: Cpu, argKey: null, placeholder: "Inspect local CPU, RAM & OS" },
+  { id: "system_stats", label: "System & GPU", icon: Cpu, argKey: null, placeholder: "Inspect local CPU, RAM & OS" },
+];
+
+const WEB_APPS = [
+  { label: "Image Studio", desc: "ComfyUI & cloud image gen", icon: Image },
+  { label: "Video Studio", desc: "LTX & MiniMax H3 video", icon: VideoCamera },
+  { label: "Music & Audio", desc: "Music gen, TTS & voices", icon: MusicNotes },
+  { label: "3D Model Studio", desc: "Text-to-3D GLB generator", icon: Cube },
+  { label: "Game Studio", desc: "Build & play HTML5 games", icon: GameController },
+  { label: "Study Workspace", desc: "Flashcards, quizzes & notes", icon: GraduationCap },
+  { label: "Calendar & Meetings", desc: "Google Workspace & briefs", icon: CalendarBlank },
+  { label: "Files & Gallery", desc: "Documents & media vault", icon: FolderSimple },
 ];
 
 export default function GizmoHubPanel({ settings }) {
-  const [subTab, setSubTab] = useState("webapp"); // webapp | tools | memory
+  const [subTab, setSubTab] = useState("webapp"); // webapp | launcher | tools | memory
   const [iframeKey, setIframeKey] = useState(0);
 
-  // Tools runner state
   const [activeTool, setActiveTool] = useState(QUICK_TOOLS[0]);
   const [toolInput, setToolInput] = useState("");
   const [toolOutput, setToolOutput] = useState(null);
   const [toolBusy, setToolBusy] = useState(false);
 
-  // Memory state
   const [memories, setMemories] = useState([]);
   const [newFact, setNewFact] = useState("");
   const [memSearch, setMemSearch] = useState("");
@@ -78,10 +95,11 @@ export default function GizmoHubPanel({ settings }) {
   return (
     <div className="flex flex-1 flex-col overflow-hidden">
       {/* Sub-navigation */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] bg-[#0c0d11] px-5 py-2.5">
-        <div className="flex items-center gap-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] bg-[#101319] px-5 py-2.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           {[
-            { id: "webapp", label: "Full Gizmo Web App (All ~60 Tabs)", icon: SquaresFour },
+            { id: "webapp", label: "Live Gizmo Web App", icon: SquaresFour },
+            { id: "launcher", label: "All Studios", icon: Image },
             { id: "tools", label: "Desktop Tools", icon: Wrench },
             { id: "memory", label: "Memory Bank", icon: Brain },
           ].map((t) => {
@@ -94,8 +112,8 @@ export default function GizmoHubPanel({ settings }) {
                 onClick={() => setSubTab(t.id)}
                 className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-medium transition ${
                   active
-                    ? "bg-white/[0.09] text-zinc-100 border border-white/[0.1]"
-                    : "text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200 border border-transparent"
+                    ? "bg-white/[0.09] text-white border border-white/[0.12]"
+                    : "text-slate-400 hover:bg-white/[0.04] hover:text-slate-200 border border-transparent"
                 }`}
               >
                 <Icon size={14} className={active ? "accent-text" : ""} />
@@ -105,54 +123,88 @@ export default function GizmoHubPanel({ settings }) {
           })}
         </div>
 
-        {subTab === "webapp" && (
-          <div className="flex items-center gap-2">
-            <span className="font-mono text-[11px] text-zinc-500 hidden sm:inline">
-              {serverBase}
-            </span>
+        <div className="flex items-center gap-2">
+          <span className="font-mono text-[11px] text-slate-500 hidden sm:inline">
+            {serverBase}
+          </span>
+          {subTab === "webapp" && (
             <button
               type="button"
               onClick={() => setIframeKey((k) => k + 1)}
-              className="flex items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 text-[11.5px] text-zinc-300 hover:bg-white/[0.07]"
+              className="flex items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 text-[11.5px] text-slate-300 hover:bg-white/[0.07]"
             >
               <ArrowsClockwise size={13} />
               Reload
             </button>
-            <button
-              type="button"
-              onClick={() => window.gizmo?.openExternal(serverBase)}
-              className="flex items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 text-[11.5px] text-zinc-300 hover:bg-white/[0.07]"
-            >
-              <ArrowSquareOut size={13} />
-              Browser
-            </button>
-          </div>
-        )}
+          )}
+          <button
+            type="button"
+            onClick={() => window.gizmo?.openExternal(serverBase)}
+            className="flex items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 text-[11.5px] text-slate-300 hover:bg-white/[0.07]"
+          >
+            <ArrowSquareOut size={13} />
+            Open External
+          </button>
+        </div>
       </div>
 
-      {/* Tab 1: Full Gizmo Web App embedded */}
+      {/* Tab 1: Full Live Gizmo Web App */}
       {subTab === "webapp" && (
-        <div className="relative flex-1 bg-[#09090b]">
+        <div className="relative flex-1 bg-[#0d0f12]">
           <iframe
             key={iframeKey}
             src={serverBase}
             title="Gizmo Web Studio"
-            className="h-full w-full border-0 bg-[#09090b]"
+            className="h-full w-full border-0 bg-[#0d0f12]"
             allow="microphone; camera; clipboard-read; clipboard-write"
           />
         </div>
       )}
 
-      {/* Tab 2: Desktop Tools Workbench */}
+      {/* Tab 2: All Gizmo Web Studios Grid */}
+      {subTab === "launcher" && (
+        <div className="flex-1 overflow-y-auto p-6">
+          <div className="mx-auto max-w-4xl space-y-5">
+            <div>
+              <h2 className="text-lg font-semibold tracking-tight">Every Gizmo Studio in One Place</h2>
+              <p className="text-[13px] text-slate-400">
+                Click any studio to open your live Gizmo Web App right inside Gizmo Desktop.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              {WEB_APPS.map((app, i) => {
+                const Icon = app.icon;
+                return (
+                  <motion.button
+                    key={app.label}
+                    type="button"
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ delay: i * 0.03, duration: 0.22 }}
+                    onClick={() => setSubTab("webapp")}
+                    className="gizmo-glass flex flex-col items-start rounded-2xl p-4 text-left transition hover:border-cyan-400/35 hover:-translate-y-0.5"
+                  >
+                    <div className="mb-3 flex h-9 w-9 items-center justify-center rounded-xl bg-white/[0.05] border border-white/[0.08]">
+                      <Icon size={19} weight="duotone" className="accent-text" />
+                    </div>
+                    <div className="text-[13.5px] font-semibold text-slate-100">{app.label}</div>
+                    <div className="mt-0.5 text-[11.5px] text-slate-400">{app.desc}</div>
+                  </motion.button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Tab 3: Desktop Tools Workbench */}
       {subTab === "tools" && (
         <div className="flex-1 overflow-y-auto p-6">
           <div className="mx-auto max-w-4xl space-y-5">
             <div>
-              <h2 className="text-base font-semibold text-zinc-100">
-                Gizmo Local &amp; Web Tools
-              </h2>
-              <p className="text-[12.5px] text-zinc-400">
-                Every tool here is available directly to Gizmo in Code Mode and Work Mode — or run them interactively below.
+              <h2 className="text-base font-semibold">Gizmo Local &amp; Web Tools</h2>
+              <p className="text-[12.5px] text-slate-400">
+                Available automatically to Gizmo in Code Mode &amp; Work Mode — or run any tool directly below.
               </p>
             </div>
 
@@ -171,7 +223,7 @@ export default function GizmoHubPanel({ settings }) {
                     className={`flex flex-col items-start gap-1.5 rounded-xl border p-3 text-left transition active:scale-[0.98] ${
                       active
                         ? "accent-soft"
-                        : "border-white/[0.08] bg-white/[0.02] text-zinc-300 hover:bg-white/[0.05]"
+                        : "border-white/[0.08] bg-white/[0.02] text-slate-300 hover:bg-white/[0.05]"
                     }`}
                   >
                     <Icon size={18} weight={active ? "duotone" : "regular"} />
@@ -183,7 +235,7 @@ export default function GizmoHubPanel({ settings }) {
 
             <form
               onSubmit={runTool}
-              className="flex items-center gap-2 rounded-xl border border-white/[0.09] bg-[#121318] p-3"
+              className="flex items-center gap-2 rounded-xl border border-white/[0.09] bg-[#141820] p-3"
             >
               {activeTool.argKey ? (
                 <input
@@ -191,17 +243,17 @@ export default function GizmoHubPanel({ settings }) {
                   value={toolInput}
                   onChange={(e) => setToolInput(e.target.value)}
                   placeholder={activeTool.placeholder}
-                  className="flex-1 rounded-lg border border-white/[0.08] bg-black/40 px-3 py-2 text-[13px] text-zinc-100 placeholder:text-zinc-500 focus:border-white/[0.2] focus:outline-none"
+                  className="flex-1 rounded-lg border border-white/[0.08] bg-black/40 px-3 py-2 text-[13px] text-slate-100 placeholder:text-slate-500 focus:border-white/[0.2] focus:outline-none"
                 />
               ) : (
-                <div className="flex-1 px-2 text-[12.5px] text-zinc-400">
+                <div className="flex-1 px-2 text-[12.5px] text-slate-400">
                   {activeTool.placeholder}
                 </div>
               )}
               <button
                 type="submit"
                 disabled={toolBusy || (Boolean(activeTool.argKey) && !toolInput.trim())}
-                className="flex items-center gap-1.5 rounded-lg accent-bg px-4 py-2 text-[12.5px] font-semibold text-zinc-950 hover:brightness-110 disabled:opacity-40"
+                className="flex items-center gap-1.5 rounded-lg accent-bg px-4 py-2 text-[12.5px] font-semibold text-slate-950 hover:brightness-110 disabled:opacity-40"
               >
                 <Play size={13} weight="fill" />
                 {toolBusy ? "Running..." : "Run Tool"}
@@ -212,7 +264,7 @@ export default function GizmoHubPanel({ settings }) {
               <motion.pre
                 initial={{ opacity: 0, y: 6 }}
                 animate={{ opacity: 1, y: 0 }}
-                className="max-h-96 overflow-auto rounded-xl border border-white/[0.08] bg-[#0c0e12] p-4 font-mono text-[12px] leading-relaxed text-zinc-200 whitespace-pre-wrap"
+                className="max-h-96 overflow-auto rounded-xl border border-white/[0.08] bg-[#0b0e13] p-4 font-mono text-[12px] leading-relaxed text-slate-200 whitespace-pre-wrap"
               >
                 {JSON.stringify(toolOutput, null, 2)}
               </motion.pre>
@@ -221,21 +273,21 @@ export default function GizmoHubPanel({ settings }) {
         </div>
       )}
 
-      {/* Tab 3: Memory Bank */}
+      {/* Tab 4: Memory Bank */}
       {subTab === "memory" && (
         <div className="flex-1 overflow-y-auto p-6">
           <div className="mx-auto max-w-3xl space-y-5">
             <div className="flex items-center justify-between">
               <div>
-                <h2 className="text-base font-semibold text-zinc-100">Gizmo Memory Bank</h2>
-                <p className="text-[12.5px] text-zinc-400">
+                <h2 className="text-base font-semibold">Gizmo Memory Bank</h2>
+                <p className="text-[12.5px] text-slate-400">
                   Saved locally in <code className="font-mono">~/.gizmo-desktop/memory.json</code> and synced with your Gizmo Server when signed in.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => loadMemories(memSearch)}
-                className="rounded-lg border border-white/[0.08] bg-white/[0.03] px-3 py-1.5 text-[12px] text-zinc-300 hover:bg-white/[0.07]"
+                className="rounded-lg border border-white/[0.08] bg-white/[0.03] px-3 py-1.5 text-[12px] text-slate-300 hover:bg-white/[0.07]"
               >
                 Refresh
               </button>
@@ -247,12 +299,12 @@ export default function GizmoHubPanel({ settings }) {
                 value={newFact}
                 onChange={(e) => setNewFact(e.target.value)}
                 placeholder="Remember a preference, project detail, or workflow note..."
-                className="flex-1 rounded-xl border border-white/[0.09] bg-[#121318] px-3.5 py-2 text-[13px] text-zinc-100 placeholder:text-zinc-500 focus:border-white/[0.2] focus:outline-none"
+                className="flex-1 rounded-xl border border-white/[0.09] bg-[#141820] px-3.5 py-2 text-[13px] text-slate-100 placeholder:text-slate-500 focus:border-white/[0.2] focus:outline-none"
               />
               <button
                 type="submit"
                 disabled={!newFact.trim()}
-                className="flex items-center gap-1.5 rounded-xl accent-bg px-4 py-2 text-[12.5px] font-semibold text-zinc-950 disabled:opacity-40"
+                className="flex items-center gap-1.5 rounded-xl accent-bg px-4 py-2 text-[12.5px] font-semibold text-slate-950 disabled:opacity-40"
               >
                 <Plus size={14} weight="bold" />
                 Save
@@ -267,30 +319,30 @@ export default function GizmoHubPanel({ settings }) {
                 loadMemories(e.target.value);
               }}
               placeholder="Filter memories..."
-              className="w-full rounded-lg border border-white/[0.07] bg-black/30 px-3 py-1.5 text-[12px] text-zinc-300 placeholder:text-zinc-500 focus:outline-none"
+              className="w-full rounded-lg border border-white/[0.07] bg-black/30 px-3 py-1.5 text-[12px] text-slate-300 placeholder:text-slate-500 focus:outline-none"
             />
 
             <div className="space-y-2">
               {memories.length === 0 ? (
-                <div className="py-10 text-center text-[12.5px] text-zinc-600">
-                  No saved memories yet. Add one above or ask Gizmo to remember something in chat.
+                <div className="py-10 text-center text-[12.5px] text-slate-600">
+                  No saved memories yet.
                 </div>
               ) : (
                 memories.map((m) => (
                   <div
                     key={m.id}
-                    className="flex items-start justify-between gap-3 rounded-xl border border-white/[0.07] bg-white/[0.02] px-3.5 py-2.5 text-[12.5px]"
+                    className="flex items-start justify-between gap-3 rounded-xl border border-white/[0.07] bg-white/[0.025] px-3.5 py-2.5 text-[12.5px]"
                   >
-                    <div className="text-zinc-200 leading-relaxed">{m.text}</div>
+                    <div className="text-slate-200 leading-relaxed">{m.text}</div>
                     <div className="flex items-center gap-2 shrink-0">
-                      <span className="rounded bg-white/[0.05] px-1.5 py-0.5 font-mono text-[10px] text-zinc-500">
+                      <span className="rounded bg-white/[0.05] px-1.5 py-0.5 font-mono text-[10px] text-slate-500">
                         {m.source || "local"}
                       </span>
                       {m.source !== "gizmo-server" && (
                         <button
                           type="button"
                           onClick={() => handleDeleteMemory(m.id)}
-                          className="text-zinc-500 hover:text-rose-400"
+                          className="text-slate-500 hover:text-rose-400"
                           title="Delete memory"
                         >
                           <Trash size={13} />

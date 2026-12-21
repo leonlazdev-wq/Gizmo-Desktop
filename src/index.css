@@ -1,29 +1,124 @@
 @import "tailwindcss";
 
-:root {
+:root,
+[data-theme="gizmo"] {
+  /* Authentic Gizmo MY-AI Cool Dark Slate Design System */
+  --bg-primary: #0d0f12;
+  --bg-secondary: #12151a;
+  --bg-elevated: #181c23;
+  --bg-popover: #141820;
+  --bg-input: rgba(7, 9, 13, 0.56);
+  --bg-card: rgba(24, 28, 35, 0.72);
+  --surface-subtle: rgba(255, 255, 255, 0.03);
+  --surface-hover: rgba(255, 255, 255, 0.065);
+  --surface-active: rgba(255, 255, 255, 0.095);
+  --border-subtle: rgba(148, 163, 184, 0.11);
+  --border-strong: rgba(148, 163, 184, 0.22);
+  --text-main: #f1f5f9;
+  --text-secondary: #cbd5e1;
+  --text-muted: #8b9bb4;
+  --text-faint: #5b6a82;
+  --shadow-elevated: 0 18px 44px -12px rgba(2, 6, 15, 0.58);
+  --inner-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --code-bg: #090b0f;
+
   --ease-out-expo: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
-  --accent: #10b981;
-  --accent-soft: rgba(16, 185, 129, 0.14);
-  --accent-border: rgba(16, 185, 129, 0.36);
+
+  /* Signature Gizmo Cyan Accent (default) */
+  --accent: #06b6d4;
+  --accent-hover: #22d3ee;
+  --accent-soft: rgba(6, 182, 212, 0.13);
+  --accent-border: rgba(34, 211, 238, 0.34);
+  --accent-contrast: #061318;
+}
+
+[data-theme="obsidian"] {
+  --bg-primary: #09090b;
+  --bg-secondary: #0f1014;
+  --bg-elevated: #17191f;
+  --bg-popover: #13151b;
+  --bg-input: rgba(5, 6, 9, 0.65);
+  --bg-card: rgba(20, 22, 28, 0.8);
+  --surface-subtle: rgba(255, 255, 255, 0.028);
+  --surface-hover: rgba(255, 255, 255, 0.06);
+  --surface-active: rgba(255, 255, 255, 0.09);
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.18);
+  --text-main: #f4f4f5;
+  --text-secondary: #d4d4d8;
+  --text-muted: #8e8e9a;
+  --text-faint: #5a5a66;
+  --code-bg: #07080b;
+}
+
+[data-theme="light"] {
+  --bg-primary: #f6f8fb;
+  --bg-secondary: #eef2f7;
+  --bg-elevated: #ffffff;
+  --bg-popover: #ffffff;
+  --bg-input: rgba(15, 23, 42, 0.04);
+  --bg-card: rgba(255, 255, 255, 0.92);
+  --surface-subtle: rgba(15, 23, 42, 0.035);
+  --surface-hover: rgba(15, 23, 42, 0.065);
+  --surface-active: rgba(15, 23, 42, 0.095);
+  --border-subtle: rgba(15, 23, 42, 0.1);
+  --border-strong: rgba(15, 23, 42, 0.2);
+  --text-main: #0f172a;
+  --text-secondary: #334155;
+  --text-muted: #64748b;
+  --text-faint: #94a3b8;
+  --shadow-elevated: 0 18px 40px -14px rgba(15, 23, 42, 0.14);
+  --inner-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  --code-bg: #0f172a;
+  --accent-hover: #0891b2;
+  --accent-soft: rgba(6, 182, 212, 0.12);
+  --accent-border: rgba(6, 182, 212, 0.34);
+  --accent-contrast: #ffffff;
 }
 
 [data-accent="cyan"] {
   --accent: #06b6d4;
-  --accent-soft: rgba(6, 182, 212, 0.14);
-  --accent-border: rgba(6, 182, 212, 0.36);
+  --accent-hover: #22d3ee;
+  --accent-soft: rgba(6, 182, 212, 0.13);
+  --accent-border: rgba(34, 211, 238, 0.35);
+}
+
+[data-theme="light"][data-accent="cyan"] {
+  --accent-hover: #0891b2;
+}
+
+[data-accent="emerald"] {
+  --accent: #10b981;
+  --accent-hover: #34d399;
+  --accent-soft: rgba(16, 185, 129, 0.13);
+  --accent-border: rgba(52, 211, 153, 0.36);
+}
+
+[data-theme="light"][data-accent="emerald"] {
+  --accent-hover: #059669;
 }
 
 [data-accent="amber"] {
   --accent: #f59e0b;
-  --accent-soft: rgba(245, 158, 11, 0.14);
-  --accent-border: rgba(245, 158, 11, 0.36);
+  --accent-hover: #fbbf24;
+  --accent-soft: rgba(245, 158, 11, 0.13);
+  --accent-border: rgba(251, 191, 36, 0.36);
+}
+
+[data-theme="light"][data-accent="amber"] {
+  --accent-hover: #d97706;
 }
 
 [data-accent="rose"] {
   --accent: #f43f5e;
-  --accent-soft: rgba(244, 63, 94, 0.14);
-  --accent-border: rgba(244, 63, 94, 0.36);
+  --accent-hover: #fb7185;
+  --accent-soft: rgba(244, 63, 94, 0.13);
+  --accent-border: rgba(251, 113, 133, 0.36);
+}
+
+[data-theme="light"][data-accent="rose"] {
+  --accent-hover: #e11d48;
 }
 
 html,
@@ -32,14 +127,113 @@ body,
   height: 100%;
   margin: 0;
   padding: 0;
+  background-color: var(--bg-primary);
+  color: var(--text-main);
   font-family: "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background-color: color-mix(in srgb, var(--accent) 26%, transparent);
+  color: var(--text-main);
 }
 
 code,
 pre,
 .font-mono {
   font-family: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+/* Signature Gizmo calm ambient backdrop (GPU-safe, zero neon slop) */
+.gizmo-canvas-bg {
+  background-color: var(--bg-primary);
+  background-image:
+    radial-gradient(620px circle at 22% -12%, color-mix(in srgb, var(--accent) 6.5%, transparent), transparent 64%),
+    radial-gradient(500px circle at 86% 112%, color-mix(in srgb, var(--accent) 4%, transparent), transparent 64%);
+}
+
+.gizmo-surface {
+  background-color: var(--bg-secondary);
+  border-color: var(--border-subtle);
+}
+
+.gizmo-header {
+  background-color: color-mix(in srgb, var(--bg-primary) 88%, transparent);
+  border-color: var(--border-subtle);
+  backdrop-filter: blur(12px);
+}
+
+.gizmo-elevated {
+  background-color: var(--bg-elevated);
+  border-color: var(--border-subtle);
+  box-shadow: var(--inner-highlight);
+}
+
+.gizmo-popover {
+  background-color: var(--bg-popover);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--inner-highlight), var(--shadow-elevated);
+}
+
+.gizmo-glass {
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--inner-highlight), var(--shadow-elevated);
+  backdrop-filter: blur(14px);
+}
+
+.gizmo-input {
+  background-color: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-main);
+  transition: border-color 150ms var(--ease-out-expo), background-color 150ms ease;
+}
+.gizmo-input::placeholder {
+  color: var(--text-faint);
+}
+.gizmo-input:focus {
+  outline: none;
+  border-color: var(--accent-border);
+}
+
+/* Tactile button base (Emil Kowalski press feedback) */
+.gizmo-btn {
+  transition:
+    transform 150ms var(--ease-out-expo),
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease;
+}
+.gizmo-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.gizmo-row-hover {
+  transition: background-color 140ms ease, color 140ms ease;
+}
+@media (hover: hover) and (pointer: fine) {
+  .gizmo-row-hover:hover {
+    background-color: var(--surface-hover);
+  }
+}
+
+/* Smooth shimmer bar for active AI reasoning */
+@keyframes gizmo-shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+.gizmo-shimmer-bar {
+  height: 2px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--accent) 50%,
+    transparent 100%
+  );
+  background-size: 200% 100%;
+  animation: gizmo-shimmer 1.5s linear infinite;
 }
 
 /* Custom subtle scrollbars */
@@ -51,61 +245,55 @@ pre,
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(161, 161, 170, 0.22);
+  background: rgba(148, 163, 184, 0.2);
   border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(161, 161, 170, 0.38);
+  background: rgba(148, 163, 184, 0.36);
 }
 
 /* Markdown prose inside chat bubbles */
 .gizmo-prose {
   font-size: 0.92rem;
-  line-height: 1.65;
+  line-height: 1.66;
+  color: var(--text-main);
 }
-.gizmo-prose p {
-  margin: 0.55rem 0;
-}
-.gizmo-prose p:first-child {
-  margin-top: 0;
-}
-.gizmo-prose p:last-child {
-  margin-bottom: 0;
-}
+.gizmo-prose p { margin: 0.55rem 0; }
+.gizmo-prose p:first-child { margin-top: 0; }
+.gizmo-prose p:last-child { margin-bottom: 0; }
 .gizmo-prose h1,
 .gizmo-prose h2,
 .gizmo-prose h3 {
   font-weight: 600;
   letter-spacing: -0.02em;
   margin: 1rem 0 0.45rem;
+  color: var(--text-main);
 }
-.gizmo-prose h1 { font-size: 1.25rem; }
-.gizmo-prose h2 { font-size: 1.08rem; }
-.gizmo-prose h3 { font-size: 0.98rem; }
+.gizmo-prose h1 { font-size: 1.22rem; }
+.gizmo-prose h2 { font-size: 1.06rem; }
+.gizmo-prose h3 { font-size: 0.96rem; }
 .gizmo-prose ul,
-.gizmo-prose ol {
-  margin: 0.5rem 0;
-  padding-left: 1.35rem;
-}
+.gizmo-prose ol { margin: 0.5rem 0; padding-left: 1.35rem; }
 .gizmo-prose ul { list-style: disc; }
 .gizmo-prose ol { list-style: decimal; }
 .gizmo-prose li { margin: 0.25rem 0; }
 .gizmo-prose code:not(pre code) {
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--surface-hover);
+  border: 1px solid var(--border-subtle);
   border-radius: 5px;
-  padding: 0.1rem 0.35rem;
+  padding: 0.1rem 0.36rem;
   font-size: 0.84em;
 }
 .gizmo-prose pre {
-  background: #0c0d10;
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  border-radius: 10px;
-  padding: 0.85rem 1rem;
+  background: var(--code-bg);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 0.9rem 1.05rem;
   overflow-x: auto;
   margin: 0.75rem 0;
   font-size: 0.82rem;
-  line-height: 1.55;
+  line-height: 1.56;
+  color: #e2e8f0;
 }
 .gizmo-prose table {
   border-collapse: collapse;
@@ -115,24 +303,34 @@ pre,
 }
 .gizmo-prose th,
 .gizmo-prose td {
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  padding: 0.45rem 0.65rem;
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 0.48rem 0.68rem;
   text-align: left;
 }
 .gizmo-prose a {
-  color: var(--accent);
+  color: var(--accent-hover);
   text-decoration: underline;
   text-underline-offset: 3px;
 }
 
 .accent-bg {
   background-color: var(--accent);
+  color: var(--accent-contrast);
 }
 .accent-soft {
   background-color: var(--accent-soft);
   border-color: var(--accent-border);
-  color: var(--accent);
+  color: var(--accent-hover);
 }
 .accent-text {
-  color: var(--accent);
+  color: var(--accent-hover);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }

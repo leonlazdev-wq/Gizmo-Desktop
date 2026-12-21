@@ -14,7 +14,8 @@
   "scripts": {
     "dev": "node scripts/ensure-electron.js && concurrently -k -n vite,electron \"vite\" \"wait-on http://127.0.0.1:5179 && electron .\"",
     "build:renderer": "vite build",
-    "start": "node scripts/ensure-electron.js && npm run build:renderer && electron .",
+    "start": "node scripts/start-detached.js --build",
+    "start:fg": "node scripts/ensure-electron.js && npm run build:renderer && electron .",
     "install:shortcut": "bash scripts/install-shortcut.sh",
     "test": "node --test test/*.test.mjs",
     "dist:linux": "npm run build:renderer && electron-builder --linux AppImage tar.gz --x64 --publish never",
