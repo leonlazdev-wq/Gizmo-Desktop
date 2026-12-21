@@ -1,0 +1,64 @@
+const { contextBridge, ipcRenderer } = require("electron");
+
+function subscribe(channel, handler) {
+  const listener = (_evt, data) => handler(data);
+  ipcRenderer.on(channel, listener);
+  return () => ipcRenderer.removeListener(channel, listener);
+}
+
+contextBridge.exposeInMainWorld("gizmo", {
+  platform: process.platform,
+
+  // Settings & Sessions
+  getSettings: () => ipcRenderer.invoke("settings:get"),
+  saveSettings: (patch) => ipcRenderer.invoke("settings:save", patch),
+  getSessions: () => ipcRenderer.invoke("sessions:get"),
+  saveSessions: (sessions) => ipcRenderer.invoke("sessions:save", sessions),
+
+  // Models & Auth
+  discoverModels: (override) => ipcRenderer.invoke("models:discover", override),
+  loginGizmo: (payload) => ipcRenderer.invoke("gizmo:login", payload),
+  logoutGizmo: () => ipcRenderer.invoke("gizmo:logout"),
+
+  // Chat / Code / Work Agent
+  sendChat: (payload) => ipcRenderer.invoke("chat:send", payload),
+  abortChat: () => ipcRenderer.invoke("chat:abort"),
+  onChatEvent: (fn) => subscribe("chat:event", fn),
+
+  // Code Mode Workspace
+  pickWorkspace: () => ipcRenderer.invoke("workspace:pick"),
+  listWorkspaceFiles: (workspacePath, dir) =>
+    ipcRenderer.invoke("workspace:files", { workspacePath, dir }),
+  readWorkspaceFile: (workspacePath, relPath) =>
+    ipcRenderer.invoke("workspace:read", { workspacePath, relPath }),
+  getGitInfo: (workspacePath) => ipcRenderer.invoke("workspace:git", { workspacePath }),
+  getGitDiff: (workspacePath, relPath) =>
+    ipcRenderer.invoke("workspace:diff", { workspacePath, relPath }),
+  runCommand: (workspacePath, command) =>
+    ipcRenderer.invoke("workspace:run", { workspacePath, command }),
+
+  // Skills Studio
+  listSkills: () => ipcRenderer.invoke("skills:list"),
+  saveSkill: (skill) => ipcRenderer.invoke("skills:save", skill),
+  toggleSkill: (id, enabled) => ipcRenderer.invoke("skills:toggle", { id, enabled }),
+  deleteSkill: (slug) => ipcRenderer.invoke("skills:delete", { slug }),
+  fetchRemoteSkills: () => ipcRenderer.invoke("skills:fetchRemote"),
+
+  // Agent Mode v3 (Browser)
+  agentStatus: () => ipcRenderer.invoke("gizmoAgent:status"),
+  agentStart: (opts) => ipcRenderer.invoke("gizmoAgent:start", opts),
+  agentRunTask: (task, speedMode) => ipcRenderer.invoke("gizmoAgent:task", { task, speedMode }),
+  agentStop: () => ipcRenderer.invoke("gizmoAgent:stop"),
+
+  // Skydive ("Hey Gizmo")
+  skydiveCapabilities: () => ipcRenderer.invoke("skydive:capabilities"),
+  skydiveScreenshot: () => ipcRenderer.invoke("skydive:screenshot"),
+  skydiveStart: (payload) => ipcRenderer.invoke("skydive:start", payload),
+  skydiveStop: () => ipcRenderer.invoke("skydive:stop"),
+  skydiveApprove: (approved) => ipcRenderer.invoke("skydive:approve", { approved }),
+  onSkydiveEvent: (fn) => subscribe("skydive:event", fn),
+  onSkydiveWake: (fn) => subscribe("skydive:wake", fn),
+  onDeepLink: (fn) => subscribe("gizmo:deeplink", fn),
+
+  openExternal: (url) => ipcRenderer.invoke("shell:openExternal", url),
+});

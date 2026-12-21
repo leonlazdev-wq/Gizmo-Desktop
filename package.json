@@ -1,0 +1,76 @@
+{
+  "name": "gizmo-desktop",
+  "productName": "Gizmo Desktop",
+  "version": "1.0.0",
+  "description": "AI Desktop Studio for Code, Work, Agent Mode, and Hey Gizmo Skydive desktop control on Linux and Windows",
+  "author": "leonlazdev-wq",
+  "license": "MIT",
+  "homepage": "https://github.com/leonlazdev-wq/Gizmo-Desktop",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/leonlazdev-wq/Gizmo-Desktop.git"
+  },
+  "main": "electron/main.js",
+  "scripts": {
+    "dev": "concurrently -k -n vite,electron \"vite\" \"wait-on http://127.0.0.1:5179 && electron .\"",
+    "build:renderer": "vite build",
+    "start": "npm run build:renderer && electron .",
+    "test": "node --test test/*.test.mjs",
+    "dist:linux": "npm run build:renderer && electron-builder --linux AppImage tar.gz --x64 --publish never",
+    "dist:win": "npm run build:renderer && electron-builder --win nsis zip --x64 --publish never",
+    "dist": "npm run build:renderer && electron-builder --publish never"
+  },
+  "dependencies": {
+    "@phosphor-icons/react": "^2.1.7",
+    "framer-motion": "^12.6.0",
+    "koffi": "^2.10.2",
+    "marked": "^15.0.7",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.0.14",
+    "@vitejs/plugin-react": "^4.3.4",
+    "concurrently": "^9.1.2",
+    "electron": "^35.1.5",
+    "electron-builder": "^26.0.12",
+    "tailwindcss": "^4.0.14",
+    "vite": "^6.2.2",
+    "wait-on": "^8.0.3"
+  },
+  "build": {
+    "appId": "com.gizmoai.desktop",
+    "productName": "Gizmo Desktop",
+    "protocols": [
+      {
+        "name": "Gizmo Desktop Protocol",
+        "schemes": ["gizmo"]
+      }
+    ],
+    "files": [
+      "dist/**",
+      "electron/**",
+      "assets/**"
+    ],
+    "asarUnpack": [
+      "electron/skydive/opensky/gnome-portal.py"
+    ],
+    "linux": {
+      "target": ["AppImage", "tar.gz"],
+      "category": "Development",
+      "executableName": "gizmo-desktop",
+      "icon": "assets/icon.png",
+      "artifactName": "Gizmo-Desktop-${version}-linux-${arch}.${ext}"
+    },
+    "win": {
+      "target": ["nsis", "zip"],
+      "icon": "assets/icon.png",
+      "artifactName": "Gizmo-Desktop-${version}-win-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true
+    }
+  }
+}

@@ -1,0 +1,457 @@
+const path = require("node:path");
+const fs = require("node:fs");
+const {
+  app,
+  BrowserWindow,
+  ipcMain,
+  dialog,
+  globalShortcut,
+  screen,
+  desktopCapturer,
+  shell,
+} = require("electron");
+
+const { loadSettings, saveSettings, loadSessions, saveSessions } = require("./settings-store");
+const { listSkills, createOrUpdateSkill, toggleSkill, deleteCustomSkill } = require("./skills-store");
+const { listFiles, readFile, gitInfo, gitDiff, runCommand } = require("./workspace-tools");
+const { loginGizmo, discoverModels, cleanBaseUrl, gizmoHeaders } = require("./provider-client");
+const { runAgentTurn } = require("./agent-loop");
+const { DesktopDriver } = require("./skydive/desktop-driver");
+const { SkydiveEngine } = require("./skydive/engine");
+
+let mainWindow = null;
+let overlayWindow = null;
+let activeChatAbort = null;
+let skydiveEngine = null;
+let desktopDriver = null;
+
+// Single-instance lock + gizmo:// protocol support (for opening repos from Gizmo web)
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+}
+
+if (process.defaultApp) {
+  if (process.argv.length >= 2) {
+    app.setAsDefaultProtocolClient("gizmo", process.execPath, [path.resolve(process.argv[1])]);
+  }
+} else {
+  app.setAsDefaultProtocolClient("gizmo");
+}
+
+function handleDeepLink(rawUrl) {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "gizmo:") return;
+    const repo = parsed.searchParams.get("repo") || "";
+    const server = parsed.searchParams.get("server") || "";
+    const mode = parsed.searchParams.get("mode") || "";
+    const patch = {};
+    if (repo && fs.existsSync(repo)) patch.workspacePath = repo;
+    if (server) patch.gizmoServerUrl = server;
+    if (mode && ["code", "work", "agent", "skydive"].includes(mode)) patch.mode = mode;
+    if (Object.keys(patch).length) {
+      const updated = saveSettings(patch);
+      mainWindow?.webContents.send("gizmo:deeplink", { repo, server, mode, settings: updated });
+    }
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+    }
+  } catch {
+    // Ignore invalid deep link
+  }
+}
+
+function createOverlayWindow() {
+  if (overlayWindow && !overlayWindow.isDestroyed()) return overlayWindow;
+  const primary = screen.getPrimaryDisplay();
+  overlayWindow = new BrowserWindow({
+    x: primary.bounds.x,
+    y: primary.bounds.y,
+    width: primary.bounds.width,
+    height: primary.bounds.height,
+    transparent: true,
+    frame: false,
+    resizable: false,
+    movable: false,
+    focusable: false,
+    skipTaskbar: true,
+    hasShadow: false,
+    alwaysOnTop: true,
+    webPreferences: {
+      preload: path.join(__dirname, "overlay-preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  overlayWindow.setIgnoreMouseEvents(true, { forward: true });
+  overlayWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  overlayWindow.loadFile(path.join(__dirname, "overlay.html"));
+  overlayWindow.on("closed", () => {
+    overlayWindow = null;
+  });
+  return overlayWindow;
+}
+
+function sendOverlayCommand(cmd) {
+  try {
+    if (cmd.type === "clear") {
+      if (overlayWindow && !overlayWindow.isDestroyed()) {
+        overlayWindow.webContents.send("skydive:overlay", cmd);
+      }
+      return;
+    }
+    const win = createOverlayWindow();
+    if (win && !win.isDestroyed()) {
+      win.showInactive();
+      win.webContents.send("skydive:overlay", cmd);
+    }
+  } catch {
+    // Overlay is best-effort on restricted compositors
+  }
+}
+
+function registerHotkeys(settings) {
+  globalShortcut.unregisterAll();
+  const accel = settings?.skydive?.hotkey || "CommandOrControl+Shift+G";
+  try {
+    globalShortcut.register(accel, () => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.show();
+        mainWindow.focus();
+        mainWindow.webContents.send("skydive:wake", { source: "hotkey" });
+      }
+    });
+  } catch {
+    // Ignore hotkey collision
+  }
+}
+
+function createMainWindow() {
+  const settings = loadSettings();
+  const isDev = !app.isPackaged && Boolean(process.env.VITE_DEV_SERVER_URL || process.argv.includes("--dev"));
+  const distIndex = path.join(__dirname, "..", "dist", "index.html");
+
+  mainWindow = new BrowserWindow({
+    width: 1420,
+    height: 900,
+    minWidth: 1024,
+    minHeight: 680,
+    backgroundColor: "#09090b",
+    title: "Gizmo Desktop",
+    icon: path.join(__dirname, "..", "assets", "icon.png"),
+    titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+
+  if (isDev || !fs.existsSync(distIndex)) {
+    mainWindow.loadURL(process.env.VITE_DEV_SERVER_URL || "http://127.0.0.1:5179");
+  } else {
+    mainWindow.loadFile(distIndex);
+  }
+
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (url.startsWith("http://") || url.startsWith("https://")) {
+      shell.openExternal(url);
+    }
+    return { action: "deny" };
+  });
+
+  mainWindow.on("closed", () => {
+    mainWindow = null;
+    if (overlayWindow && !overlayWindow.isDestroyed()) overlayWindow.close();
+  });
+
+  registerHotkeys(settings);
+}
+
+app.whenReady().then(() => {
+  desktopDriver = new DesktopDriver({
+    electronScreen: screen,
+    desktopCapturer,
+    shell,
+  });
+  skydiveEngine = new SkydiveEngine({
+    driver: desktopDriver,
+    sendOverlay: sendOverlayCommand,
+    emitEvent: (evt) => {
+      mainWindow?.webContents.send("skydive:event", evt);
+    },
+  });
+
+  createMainWindow();
+
+  const deepLinkArg = process.argv.find((a) => typeof a === "string" && a.startsWith("gizmo://"));
+  if (deepLinkArg) handleDeepLink(deepLinkArg);
+
+  app.on("activate", () => {
+    if (BrowserWindow.getAllWindows().length === 0) createMainWindow();
+  });
+});
+
+app.on("second-instance", (_evt, argv) => {
+  const link = argv.find((a) => typeof a === "string" && a.startsWith("gizmo://"));
+  if (link) handleDeepLink(link);
+  else if (mainWindow) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.focus();
+  }
+});
+
+app.on("will-quit", () => {
+  globalShortcut.unregisterAll();
+  skydiveEngine?.stop("App closing");
+});
+
+app.on("window-all-closed", () => {
+  if (process.platform !== "darwin") app.quit();
+});
+
+// ── IPC: Settings & Sessions ─────────────────────────────────────────────────
+
+ipcMain.handle("settings:get", () => loadSettings());
+ipcMain.handle("settings:save", (_evt, patch) => {
+  const updated = saveSettings(patch || {});
+  if (patch?.skydive?.hotkey) registerHotkeys(updated);
+  return updated;
+});
+ipcMain.handle("sessions:get", () => loadSessions());
+ipcMain.handle("sessions:save", (_evt, sessions) => saveSessions(sessions));
+
+// ── IPC: Connections & Models ────────────────────────────────────────────────
+
+ipcMain.handle("models:discover", async (_evt, overrideSettings) => {
+  const settings = overrideSettings ? { ...loadSettings(), ...overrideSettings } : loadSettings();
+  return discoverModels(settings);
+});
+
+ipcMain.handle("gizmo:login", async (_evt, { serverUrl, username, password }) => {
+  const res = await loginGizmo(serverUrl, username, password);
+  const updated = saveSettings({
+    gizmoServerUrl: cleanBaseUrl(serverUrl),
+    gizmoToken: res.token,
+    gizmoUsername: res.username,
+  });
+  return { ...res, settings: updated };
+});
+
+ipcMain.handle("gizmo:logout", () => {
+  return saveSettings({ gizmoToken: "", gizmoUsername: "" });
+});
+
+// ── IPC: Chat / Code Mode / Work Mode Agent ──────────────────────────────────
+
+ipcMain.handle("chat:send", async (evt, payload) => {
+  if (activeChatAbort) {
+    activeChatAbort.abort(new Error("Superseded"));
+  }
+  const ctrl = new AbortController();
+  activeChatAbort = ctrl;
+  const settings = loadSettings();
+
+  try {
+    const result = await runAgentTurn({
+      settings,
+      mode: payload.mode || settings.mode || "code",
+      effort: payload.effort || settings.effort || "medium",
+      provider: payload.provider || settings.activeProvider,
+      model: payload.model || settings.activeModel,
+      workspacePath: payload.workspacePath ?? settings.workspacePath,
+      history: payload.history || [],
+      userMessage: payload.message || "",
+      signal: ctrl.signal,
+      onEvent: (event) => {
+        evt.sender.send("chat:event", { requestId: payload.requestId, ...event });
+      },
+    });
+    return { ok: true, ...result };
+  } catch (err) {
+    const message = ctrl.signal.aborted ? "Stopped by user." : err.message;
+    evt.sender.send("chat:event", {
+      requestId: payload.requestId,
+      type: "error",
+      error: message,
+    });
+    return { ok: false, error: message };
+  } finally {
+    if (activeChatAbort === ctrl) activeChatAbort = null;
+  }
+});
+
+ipcMain.handle("chat:abort", () => {
+  if (activeChatAbort) {
+    activeChatAbort.abort(new Error("Stopped by user"));
+    activeChatAbort = null;
+  }
+  return { ok: true };
+});
+
+// ── IPC: Workspace (Code Mode) ───────────────────────────────────────────────
+
+ipcMain.handle("workspace:pick", async () => {
+  const result = await dialog.showOpenDialog(mainWindow, {
+    properties: ["openDirectory"],
+    title: "Select Project Folder or Git Repository",
+  });
+  if (result.canceled || !result.filePaths.length) return { canceled: true };
+  const folder = result.filePaths[0];
+  saveSettings({ workspacePath: folder });
+  return { canceled: false, path: folder };
+});
+
+ipcMain.handle("workspace:files", (_evt, { workspacePath, dir }) => {
+  try {
+    return { ok: true, ...listFiles(workspacePath, dir || ".") };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+ipcMain.handle("workspace:read", (_evt, { workspacePath, relPath }) => {
+  try {
+    return { ok: true, ...readFile(workspacePath, relPath, 1, 500) };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+ipcMain.handle("workspace:git", async (_evt, { workspacePath }) => {
+  return gitInfo(workspacePath);
+});
+
+ipcMain.handle("workspace:diff", async (_evt, { workspacePath, relPath }) => {
+  return gitDiff(workspacePath, relPath || "");
+});
+
+ipcMain.handle("workspace:run", async (_evt, { workspacePath, command }) => {
+  return runCommand(workspacePath, command, 30000);
+});
+
+// ── IPC: Skills Studio ───────────────────────────────────────────────────────
+
+ipcMain.handle("skills:list", () => listSkills());
+ipcMain.handle("skills:save", (_evt, skill) => {
+  const saved = createOrUpdateSkill(skill);
+  return { saved, skills: listSkills() };
+});
+ipcMain.handle("skills:toggle", (_evt, { id, enabled }) => toggleSkill(id, enabled));
+ipcMain.handle("skills:delete", (_evt, { slug }) => deleteCustomSkill(slug));
+
+ipcMain.handle("skills:fetchRemote", async () => {
+  const settings = loadSettings();
+  const base = cleanBaseUrl(settings.gizmoServerUrl);
+  if (!base) return { ok: false, skills: [] };
+  try {
+    const resp = await fetch(`${base}/api/skills/list`, {
+      headers: gizmoHeaders(settings),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!resp.ok) return { ok: false, skills: [] };
+    const data = await resp.json();
+    return { ok: true, skills: data.skills || data || [] };
+  } catch {
+    return { ok: false, skills: [] };
+  }
+});
+
+// ── IPC: Gizmo Agent Mode v3 Bridge ──────────────────────────────────────────
+
+async function callGizmoAgent(endpoint, method = "GET", body = undefined) {
+  const settings = loadSettings();
+  const base = cleanBaseUrl(settings.gizmoServerUrl);
+  if (!base) throw new Error("Gizmo server URL not configured");
+  const resp = await fetch(`${base}${endpoint}`, {
+    method,
+    headers: gizmoHeaders(settings),
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(15000),
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+  return data;
+}
+
+ipcMain.handle("gizmoAgent:status", async () => {
+  try {
+    return { ok: true, ...(await callGizmoAgent("/api/agentic/v3/status", "GET")) };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+ipcMain.handle("gizmoAgent:start", async (_evt, opts = {}) => {
+  try {
+    return { ok: true, ...(await callGizmoAgent("/api/agentic/v3/start", "POST", opts)) };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+ipcMain.handle("gizmoAgent:task", async (_evt, { task, speedMode }) => {
+  try {
+    const prefix =
+      speedMode === "human"
+        ? "Type slowly like a human with natural pauses. "
+        : "Go as fast as you can with no pauses. ";
+    return {
+      ok: true,
+      ...(await callGizmoAgent("/api/agentic/v3/task", "POST", {
+        task: prefix + String(task || ""),
+      })),
+    };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+ipcMain.handle("gizmoAgent:stop", async () => {
+  try {
+    return { ok: true, ...(await callGizmoAgent("/api/agentic/v3/stop", "POST", {})) };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+// ── IPC: Skydive ("Hey Gizmo") Desktop Control ───────────────────────────────
+
+ipcMain.handle("skydive:capabilities", () => desktopDriver.getCapabilities());
+
+ipcMain.handle("skydive:screenshot", async () => {
+  try {
+    const shot = await desktopDriver.captureScreen();
+    return { ok: true, ...shot };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+ipcMain.handle("skydive:start", async (_evt, { goal, executionMode, provider, model }) => {
+  const settings = loadSettings();
+  skydiveEngine.run({ goal, settings, executionMode, provider, model });
+  return { ok: true };
+});
+
+ipcMain.handle("skydive:stop", () => {
+  skydiveEngine.stop("Stopped by user");
+  return { ok: true };
+});
+
+ipcMain.handle("skydive:approve", (_evt, { approved }) => {
+  skydiveEngine.resolveApproval(Boolean(approved));
+  return { ok: true };
+});
+
+ipcMain.handle("shell:openExternal", (_evt, url) => {
+  if (typeof url === "string" && (url.startsWith("https://") || url.startsWith("http://"))) {
+    return shell.openExternal(url);
+  }
+  return false;
+});

@@ -1,0 +1,138 @@
+@import "tailwindcss";
+
+:root {
+  --ease-out-expo: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --accent: #10b981;
+  --accent-soft: rgba(16, 185, 129, 0.14);
+  --accent-border: rgba(16, 185, 129, 0.36);
+}
+
+[data-accent="cyan"] {
+  --accent: #06b6d4;
+  --accent-soft: rgba(6, 182, 212, 0.14);
+  --accent-border: rgba(6, 182, 212, 0.36);
+}
+
+[data-accent="amber"] {
+  --accent: #f59e0b;
+  --accent-soft: rgba(245, 158, 11, 0.14);
+  --accent-border: rgba(245, 158, 11, 0.36);
+}
+
+[data-accent="rose"] {
+  --accent: #f43f5e;
+  --accent-soft: rgba(244, 63, 94, 0.14);
+  --accent-border: rgba(244, 63, 94, 0.36);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  font-family: "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  overflow: hidden;
+}
+
+code,
+pre,
+.font-mono {
+  font-family: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(161, 161, 170, 0.22);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(161, 161, 170, 0.38);
+}
+
+/* Markdown prose inside chat bubbles */
+.gizmo-prose {
+  font-size: 0.92rem;
+  line-height: 1.65;
+}
+.gizmo-prose p {
+  margin: 0.55rem 0;
+}
+.gizmo-prose p:first-child {
+  margin-top: 0;
+}
+.gizmo-prose p:last-child {
+  margin-bottom: 0;
+}
+.gizmo-prose h1,
+.gizmo-prose h2,
+.gizmo-prose h3 {
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  margin: 1rem 0 0.45rem;
+}
+.gizmo-prose h1 { font-size: 1.25rem; }
+.gizmo-prose h2 { font-size: 1.08rem; }
+.gizmo-prose h3 { font-size: 0.98rem; }
+.gizmo-prose ul,
+.gizmo-prose ol {
+  margin: 0.5rem 0;
+  padding-left: 1.35rem;
+}
+.gizmo-prose ul { list-style: disc; }
+.gizmo-prose ol { list-style: decimal; }
+.gizmo-prose li { margin: 0.25rem 0; }
+.gizmo-prose code:not(pre code) {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 5px;
+  padding: 0.1rem 0.35rem;
+  font-size: 0.84em;
+}
+.gizmo-prose pre {
+  background: #0c0d10;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 10px;
+  padding: 0.85rem 1rem;
+  overflow-x: auto;
+  margin: 0.75rem 0;
+  font-size: 0.82rem;
+  line-height: 1.55;
+}
+.gizmo-prose table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 0.75rem 0;
+  font-size: 0.85rem;
+}
+.gizmo-prose th,
+.gizmo-prose td {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 0.45rem 0.65rem;
+  text-align: left;
+}
+.gizmo-prose a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.accent-bg {
+  background-color: var(--accent);
+}
+.accent-soft {
+  background-color: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+.accent-text {
+  color: var(--accent);
+}
