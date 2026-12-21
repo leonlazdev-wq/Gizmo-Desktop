@@ -14,7 +14,15 @@ import {
   ArrowCounterClockwise,
   ArrowUpRight,
   FileText,
+  FileCode,
+  FolderOpen,
+  MagnifyingGlass,
+  GitBranch,
+  ListChecks,
+  Sparkle,
+  PencilSimple,
   Image,
+  Brain,
 } from "@phosphor-icons/react";
 import GizmoLogo from "./GizmoLogo";
 
@@ -31,6 +39,58 @@ function diffStats(diffStr) {
   return { add, del };
 }
 
+function sanitizeAssistantMarkdown(text) {
+  return String(text || "")
+    .replace(/<(?:tool_call|function_call|tool_use|invoke)>[\s\S]*?<\/(?:tool_call|function_call|tool_use|invoke)>/gi, "")
+    .replace(/<\/?(?:tool_call|function_call|tool_use|invoke)>/gi, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function formatModelBadge(provider, model) {
+  const p = String(provider || "").trim().toLowerCase();
+  const m = String(model || "auto").trim();
+  if (p === "gizmo") {
+    if (m.includes(":")) {
+      const idx = m.indexOf(":");
+      const sub = m.slice(0, idx).toLowerCase();
+      const rest = m.slice(idx + 1);
+      const labels = {
+        local: "Home PC",
+        nvidia: "NVIDIA NIM",
+        freellmapi: "FreeLLMAPI",
+        opencode: "OpenCode",
+        xkiro: "xKiro",
+        openai: "OpenAI",
+        anthropic: "Anthropic",
+        gemini: "Gemini",
+        openrouter: "OpenRouter",
+      };
+      return `${labels[sub] || sub} · ${rest}`;
+    }
+    return m === "auto" ? "Gizmo Auto" : `Gizmo · ${m}`;
+  }
+  const providerLabels = {
+    ollama: "Ollama",
+    llama: "llama.cpp",
+    lmstudio: "LM Studio",
+    nvidia: "NVIDIA NIM",
+    openai: "OpenAI",
+    anthropic: "Anthropic",
+    gemini: "Gemini",
+    openrouter: "OpenRouter",
+    custom: "Custom",
+  };
+  return `${providerLabels[p] || p} · ${m}`;
+}
+
+function formatDuration(ms) {
+  const n = Number(ms);
+  if (!Number.isFinite(n) || n <= 0) return "";
+  if (n < 1000) return `${Math.round(n)}ms`;
+  return `${(n / 1000).toFixed(1)}s`;
+}
+
 function isBrowserTool(name) {
   return (
     name === "browser_test_feature" ||
@@ -43,25 +103,126 @@ function isSkydiveTool(name) {
   return String(name || "").startsWith("skydive");
 }
 
+function getToolMeta(tool) {
+  switch (tool) {
+    case "list_files":
+    case "list_dir":
+      return { label: "Listed files", Icon: FolderOpen };
+    case "find_files":
+      return { label: "Found files", Icon: FolderOpen };
+    case "read_file":
+      return { label: "Read file", Icon: FileCode };
+    case "file_outline":
+      return { label: "File outline", Icon: FileCode };
+    case "grep_search":
+    case "search_code":
+      return { label: "Searched code", Icon: MagnifyingGlass };
+    case "edit_file":
+      return { label: "Edited file", Icon: PencilSimple };
+    case "multi_edit":
+      return { label: "Multi-edited file", Icon: PencilSimple };
+    case "write_file":
+      return { label: "Wrote file", Icon: PencilSimple };
+    case "revert_file":
+      return { label: "Reverted file", Icon: ArrowCounterClockwise };
+    case "run_command":
+      return { label: "Ran command", Icon: TerminalWindow };
+    case "git_status":
+      return { label: "Git status", Icon: GitBranch };
+    case "git_diff":
+      return { label: "Git diff", Icon: GitBranch };
+    case "git_log":
+      return { label: "Git history", Icon: GitBranch };
+    case "goal_plan":
+    case "set_goal_plan":
+      return { label: "Updated goal plan", Icon: ListChecks };
+    case "create_artifact":
+      return { label: "Created artifact", Icon: Sparkle };
+    case "browser_test_feature":
+      return { label: "Tested in browser", Icon: Globe };
+    case "browser_research":
+      return { label: "Researched web", Icon: Globe };
+    case "agent_browser_run":
+      return { label: "Browser agent", Icon: Globe };
+    case "web_search":
+    case "fetch_url":
+    case "wikipedia":
+      return { label: "Web lookup", Icon: Globe };
+    case "skydive_run":
+    case "skydive_screenshot":
+      return { label: "Skydive desktop", Icon: Crosshair };
+    default:
+      return { label: tool || "Tool", Icon: TerminalWindow };
+  }
+}
+
+function ThinkingBlock({ text, live = false }) {
+  const [open, setOpen] = useState(false);
+  if (!text || !text.trim()) return null;
+  const wordCount = text.trim().split(/\s+/).length;
+  return (
+    <div
+      className="my-2 overflow-hidden rounded-xl border"
+      style={{
+        borderColor: "var(--border-subtle)",
+        backgroundColor: "var(--bg-secondary)",
+      }}
+    >
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center gap-2 px-3 py-2 text-left text-[12px]"
+      >
+        <CaretRight
+          size={12}
+          style={{ color: "var(--text-faint)" }}
+          className={`transition-transform duration-150 shrink-0 ${open ? "rotate-90" : ""}`}
+        />
+        {live ? (
+          <CircleNotch size={13} className="animate-spin accent-text shrink-0" />
+        ) : (
+          <Brain size={13} className="accent-text shrink-0" />
+        )}
+        <span className="font-medium" style={{ color: "var(--text-secondary)" }}>
+          {live ? "Thinking..." : "Thought process"}
+        </span>
+        <span
+          className="ml-auto font-mono text-[10.5px]"
+          style={{ color: "var(--text-faint)" }}
+        >
+          {wordCount} words
+        </span>
+      </button>
+      {open && (
+        <div
+          className="border-t px-3.5 py-2.5 text-[12px] leading-relaxed whitespace-pre-wrap max-h-56 overflow-y-auto"
+          style={{
+            borderColor: "var(--border-subtle)",
+            backgroundColor: "var(--code-bg)",
+            color: "var(--text-muted)",
+          }}
+        >
+          {text.trim()}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ToolCallCard({ call, onRevertFile, onOpenInspectorTab }) {
   const [open, setOpen] = useState(Boolean(call.result?.result?.diff));
   const browserCall = isBrowserTool(call.tool);
   const skydiveCall = isSkydiveTool(call.tool);
+  const { label, Icon: ToolIcon } = getToolMeta(call.tool);
 
   const statusIcon =
-    call.status === "running" ? (
+    call.status === "running" || call.status === "awaiting_approval" ? (
       <CircleNotch size={14} className="animate-spin accent-text shrink-0" />
     ) : call.status === "error" ? (
       <WarningCircle size={14} className="text-rose-400 shrink-0" />
     ) : (
       <CheckCircle size={14} className="text-emerald-400 shrink-0" />
     );
-
-  const ToolIcon = browserCall
-    ? Globe
-    : skydiveCall
-      ? Crosshair
-      : TerminalWindow;
 
   const summaryArg =
     call.params?.path ||
@@ -70,19 +231,29 @@ function ToolCallCard({ call, onRevertFile, onOpenInspectorTab }) {
     call.params?.command ||
     call.params?.task ||
     call.params?.query ||
+    call.params?.pattern ||
     call.params?.title ||
+    call.params?.goal ||
     call.params?.dir ||
     "";
 
+  const lineRange =
+    call.tool === "read_file" && (call.params?.start_line || call.params?.end_line)
+      ? `:${call.params?.start_line || 1}-${call.params?.end_line || ""}`
+      : "";
+
   const stats = diffStats(call.result?.result?.diff);
+  const durationLabel = formatDuration(call.durationMs);
 
   return (
     <div
-      className="my-2 overflow-hidden rounded-xl border"
+      className="my-1.5 overflow-hidden rounded-xl border"
       style={{
         borderColor: browserCall
           ? "var(--accent-border)"
-          : "var(--border-subtle)",
+          : call.status === "error"
+            ? "rgba(244, 63, 94, 0.3)"
+            : "var(--border-subtle)",
         backgroundColor: "var(--bg-secondary)",
       }}
     >
@@ -100,21 +271,21 @@ function ToolCallCard({ call, onRevertFile, onOpenInspectorTab }) {
           {statusIcon}
           <ToolIcon
             size={14}
-            className={`shrink-0 ${browserCall ? "accent-text" : ""}`}
-            style={browserCall ? undefined : { color: "var(--text-muted)" }}
+            className={`shrink-0 ${browserCall || skydiveCall ? "accent-text" : ""}`}
+            style={browserCall || skydiveCall ? undefined : { color: "var(--text-muted)" }}
           />
           <span
-            className="font-mono font-medium shrink-0"
+            className="font-medium shrink-0"
             style={{ color: "var(--text-main)" }}
           >
-            {call.tool}
+            {label}
           </span>
           {summaryArg && (
             <span
               className="truncate font-mono text-[11px]"
               style={{ color: "var(--text-muted)" }}
             >
-              {String(summaryArg).slice(0, 72)}
+              {String(summaryArg).slice(0, 72)}{lineRange}
             </span>
           )}
         </button>
@@ -123,6 +294,15 @@ function ToolCallCard({ call, onRevertFile, onOpenInspectorTab }) {
           <span className="flex items-center gap-1.5 font-mono text-[10.5px] shrink-0">
             <span className="text-emerald-400">+{stats.add}</span>
             <span className="text-rose-400">-{stats.del}</span>
+          </span>
+        )}
+
+        {durationLabel && (
+          <span
+            className="font-mono text-[10px] shrink-0"
+            style={{ color: "var(--text-faint)" }}
+          >
+            {durationLabel}
           </span>
         )}
 
@@ -162,7 +342,7 @@ function ToolCallCard({ call, onRevertFile, onOpenInspectorTab }) {
           {!call.result?.result?.diff && (
             <div>
               <div className="text-[10px] uppercase tracking-wider text-slate-500 mb-1">
-                Arguments
+                Arguments ({call.tool})
               </div>
               <pre className="text-slate-300 whitespace-pre-wrap break-all">
                 {JSON.stringify(call.params || {}, null, 2)}
@@ -172,7 +352,7 @@ function ToolCallCard({ call, onRevertFile, onOpenInspectorTab }) {
           {call.result && (
             <div>
               <div className="text-[10px] uppercase tracking-wider text-slate-500 mb-1">
-                {call.result?.result?.diff ? "File Diff" : "Output"}
+                {call.result?.result?.diff ? "File Diff" : call.status === "error" ? "Error" : "Output"}
               </div>
               {call.result?.result?.diff ? (
                 <pre className="max-h-60 overflow-y-auto whitespace-pre-wrap break-all">
@@ -194,7 +374,11 @@ function ToolCallCard({ call, onRevertFile, onOpenInspectorTab }) {
                     ))}
                 </pre>
               ) : (
-                <pre className="max-h-56 overflow-y-auto text-slate-400 whitespace-pre-wrap break-all">
+                <pre
+                  className={`max-h-56 overflow-y-auto whitespace-pre-wrap break-all ${
+                    call.status === "error" ? "text-rose-300" : "text-slate-400"
+                  }`}
+                >
                   {JSON.stringify(call.result, null, 2).slice(0, 4000)}
                 </pre>
               )}
@@ -244,6 +428,7 @@ export default function ChatView({
   mode,
   messages,
   streamingText,
+  streamingThinking,
   streamingTools,
   pendingToolApproval,
   onApproveTool,
@@ -257,9 +442,10 @@ export default function ChatView({
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, streamingText, streamingTools]);
+  }, [messages, streamingText, streamingThinking, streamingTools]);
 
   const starters = mode === "code" ? CODE_STARTERS : WORK_STARTERS;
+  const activeTool = (streamingTools || []).find((t) => t.status === "running");
 
   if (!messages.length && !busy) {
     return (
@@ -391,13 +577,15 @@ export default function ChatView({
                           color: "var(--text-muted)",
                         }}
                       >
-                        {msg.provider}:{msg.model || "auto"}
+                        {formatModelBadge(msg.provider, msg.model)}
                       </span>
                     )}
                     {msg.effort && <span>{msg.effort}</span>}
                   </div>
-                  <CopyButton text={msg.content} />
+                  <CopyButton text={sanitizeAssistantMarkdown(msg.content)} />
                 </div>
+
+                {msg.thinking && <ThinkingBlock text={msg.thinking} />}
 
                 {Array.isArray(msg.toolCalls) &&
                   msg.toolCalls.map((call) => (
@@ -417,7 +605,7 @@ export default function ChatView({
                   <div
                     className="gizmo-prose"
                     dangerouslySetInnerHTML={{
-                      __html: marked.parse(String(msg.content || "")),
+                      __html: marked.parse(sanitizeAssistantMarkdown(msg.content)),
                     }}
                   />
                 )}
@@ -427,15 +615,24 @@ export default function ChatView({
         ))}
 
         {busy && (
-          <div className="space-y-2.5">
+          <div className="space-y-2">
             <div
               className="flex items-center gap-2.5 text-[11.5px] font-mono"
               style={{ color: "var(--text-muted)" }}
             >
               <CircleNotch size={14} className="animate-spin accent-text" />
-              <span>Gizmo is working...</span>
+              <span>
+                {activeTool
+                  ? `${getToolMeta(activeTool.tool).label}...`
+                  : streamingThinking && !streamingText
+                    ? "Gizmo is thinking..."
+                    : "Gizmo is working..."}
+              </span>
             </div>
             <div className="gizmo-shimmer-bar w-44" />
+
+            {streamingThinking && <ThinkingBlock text={streamingThinking} live />}
+
             {(streamingTools || []).map((call) => (
               <ToolCallCard
                 key={call.id}
@@ -483,7 +680,9 @@ export default function ChatView({
             {streamingText && (
               <div
                 className="gizmo-prose"
-                dangerouslySetInnerHTML={{ __html: marked.parse(streamingText) }}
+                dangerouslySetInnerHTML={{
+                  __html: marked.parse(sanitizeAssistantMarkdown(streamingText)),
+                }}
               />
             )}
           </div>

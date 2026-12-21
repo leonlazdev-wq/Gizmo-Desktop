@@ -983,7 +983,31 @@ function formatOpenAIMessages(messages) {
   });
 }
 
-async function streamOpenAICompat({ url, apiKey, model, messages, effort, onToken, signal }) {
+function formatSynthesizedToolCalls(toolCallList) {
+  if (!Array.isArray(toolCallList) || !toolCallList.length) return "";
+  const parts = [];
+  for (const tc of toolCallList) {
+    const fn = tc?.function || tc;
+    const name = String(fn?.name || tc?.name || "").trim();
+    if (!name) continue;
+    let params = {};
+    const rawArgs = fn?.arguments ?? tc?.arguments ?? tc?.params;
+    if (typeof rawArgs === "string" && rawArgs.trim()) {
+      try {
+        const parsed = JSON.parse(rawArgs);
+        if (parsed && typeof parsed === "object") params = parsed;
+      } catch {
+        params = { raw: rawArgs };
+      }
+    } else if (rawArgs && typeof rawArgs === "object") {
+      params = rawArgs;
+    }
+    parts.push(`<tool_call>${JSON.stringify({ tool: name, params })}</tool_call>`);
+  }
+  return parts.join("\n");
+}
+
+async function streamOpenAICompat({ url, apiKey, model, messages, effort, onToken, onThought, signal }) {
   const profile = EFFORT_PROFILES[effort] || EFFORT_PROFILES.medium;
   const headers = { "Content-Type": "application/json" };
   if (apiKey) headers["Authorization"] = `Bearer ${apiKey}`;
@@ -1011,16 +1035,20 @@ async function streamOpenAICompat({ url, apiKey, model, messages, effort, onToke
   const contentType = resp.headers.get("content-type") || "";
   if (!contentType.includes("text/event-stream")) {
     const data = await resp.json();
-    const text =
-      data?.choices?.[0]?.message?.content ||
-      data?.message?.content ||
-      data?.response ||
-      "";
+    const msg = data?.choices?.[0]?.message || data?.message || {};
+    const reasoning = msg?.reasoning_content || msg?.reasoning || "";
+    if (reasoning && onThought) onThought(String(reasoning));
+    let text = msg?.content || data?.response || "";
+    const nativeCalls = formatSynthesizedToolCalls(msg?.tool_calls);
+    if (nativeCalls) {
+      text = text ? `${text}\n${nativeCalls}` : nativeCalls;
+    }
     if (text && onToken) onToken(text);
     return text;
   }
 
   let full = "";
+  const pendingToolCalls = new Map();
   const reader = resp.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
@@ -1038,8 +1066,26 @@ async function streamOpenAICompat({ url, apiKey, model, messages, effort, onToke
       if (!payload || payload === "[DONE]") continue;
       try {
         const json = JSON.parse(payload);
+        const choiceDelta = json?.choices?.[0]?.delta || {};
+        const thought =
+          choiceDelta?.reasoning_content ??
+          choiceDelta?.reasoning ??
+          json?.thought ??
+          "";
+        if (typeof thought === "string" && thought && onThought) {
+          onThought(thought);
+        }
+        if (Array.isArray(choiceDelta?.tool_calls)) {
+          for (const tc of choiceDelta.tool_calls) {
+            const idx = tc?.index ?? 0;
+            const cur = pendingToolCalls.get(idx) || { name: "", arguments: "" };
+            if (tc?.function?.name) cur.name += tc.function.name;
+            if (tc?.function?.arguments) cur.arguments += tc.function.arguments;
+            pendingToolCalls.set(idx, cur);
+          }
+        }
         const delta =
-          json?.choices?.[0]?.delta?.content ??
+          choiceDelta?.content ??
           json?.choices?.[0]?.message?.content ??
           json?.delta ??
           json?.token ??
@@ -1051,6 +1097,15 @@ async function streamOpenAICompat({ url, apiKey, model, messages, effort, onToke
       } catch {
         // Ignore partial chunk
       }
+    }
+  }
+  if (pendingToolCalls.size > 0) {
+    const ordered = [...pendingToolCalls.entries()]
+      .sort((a, b) => a[0] - b[0])
+      .map(([, v]) => v);
+    const synthesized = formatSynthesizedToolCalls(ordered);
+    if (synthesized) {
+      full = full ? `${full}\n${synthesized}` : synthesized;
     }
   }
   return full;
@@ -1220,11 +1275,12 @@ function buildGizmoChatStreamPrompt(messages) {
   return sections.join("\n\n").trim();
 }
 
-async function readGizmoResponse(resp, onToken) {
+async function readGizmoResponse(resp, onToken, onThought) {
   const ct = resp.headers.get("content-type") || "";
   if (!ct.includes("text/event-stream")) {
     const data = await resp.json().catch(() => ({}));
     if (data?.error) throw new Error(String(data.error));
+    if (data?.thought && onThought) onThought(String(data.thought));
     const text = data.reply || data.content || data?.choices?.[0]?.message?.content || "";
     if (text && onToken) onToken(text);
     return text;
@@ -1251,6 +1307,14 @@ async function readGizmoResponse(resp, onToken) {
           streamError = String(json.error);
           continue;
         }
+        const thought =
+          json.thought ??
+          json.reasoning ??
+          json?.choices?.[0]?.delta?.reasoning_content ??
+          "";
+        if (typeof thought === "string" && thought && onThought) {
+          onThought(thought);
+        }
         const tok =
           json.token ??
           json.delta ??
@@ -1272,7 +1336,7 @@ async function readGizmoResponse(resp, onToken) {
   return full;
 }
 
-async function streamGizmoChatStream({ base, settings, gizmoProvider, gizmoModel, messages, effort, profile, onToken, signal }) {
+async function streamGizmoChatStream({ base, settings, gizmoProvider, gizmoModel, messages, effort, profile, onToken, onThought, signal }) {
   const prompt = buildGizmoChatStreamPrompt(messages);
   if (!prompt) throw new Error("Cannot send an empty prompt to Gizmo Server.");
 
@@ -1295,10 +1359,10 @@ async function streamGizmoChatStream({ base, settings, gizmoProvider, gizmoModel
       `Gizmo Server error (HTTP ${resp.status}): ${errText.slice(0, 260)}. Check sign-in or select another provider/local model.`,
     );
   }
-  return readGizmoResponse(resp, onToken);
+  return readGizmoResponse(resp, onToken, onThought);
 }
 
-async function streamGizmoServer({ settings, model, messages, effort, onToken, signal }) {
+async function streamGizmoServer({ settings, model, messages, effort, onToken, onThought, signal }) {
   const base = cleanBaseUrl(settings.gizmoServerUrl);
   if (!base) throw new Error("Gizmo server URL is not configured");
   if (!String(settings.gizmoToken || "").trim()) {
@@ -1335,6 +1399,7 @@ async function streamGizmoServer({ settings, model, messages, effort, onToken, s
       effort,
       profile,
       onToken,
+      onThought,
       signal,
     });
   }
@@ -1369,6 +1434,7 @@ async function streamGizmoServer({ settings, model, messages, effort, onToken, s
         effort,
         profile,
         onToken,
+        onThought,
         signal,
       });
     }
@@ -1377,7 +1443,7 @@ async function streamGizmoServer({ settings, model, messages, effort, onToken, s
     );
   }
 
-  return readGizmoResponse(resp, onToken);
+  return readGizmoResponse(resp, onToken, onThought);
 }
 
 async function chatCompletion({
@@ -1387,6 +1453,7 @@ async function chatCompletion({
   messages,
   effort = "medium",
   onToken,
+  onThought,
   signal,
 }) {
   const activeProvider = String(provider || settings.activeProvider || "gizmo").trim().toLowerCase();
@@ -1410,6 +1477,7 @@ async function chatCompletion({
         messages,
         effort,
         onToken,
+        onThought,
         signal,
       });
     case "nvidia": {
@@ -1425,6 +1493,7 @@ async function chatCompletion({
         messages,
         effort,
         onToken,
+        onThought,
         signal,
       });
     }
@@ -1435,6 +1504,7 @@ async function chatCompletion({
         messages,
         effort,
         onToken,
+        onThought,
         signal,
       });
     case "llama":
@@ -1444,6 +1514,7 @@ async function chatCompletion({
         messages,
         effort,
         onToken,
+        onThought,
         signal,
       });
     case "lmstudio":
@@ -1453,6 +1524,7 @@ async function chatCompletion({
         messages,
         effort,
         onToken,
+        onThought,
         signal,
       });
     case "openai":
@@ -1464,6 +1536,7 @@ async function chatCompletion({
         messages,
         effort,
         onToken,
+        onThought,
         signal,
       });
     case "openrouter":
@@ -1475,6 +1548,7 @@ async function chatCompletion({
         messages,
         effort,
         onToken,
+        onThought,
         signal,
       });
     case "custom":
@@ -1488,6 +1562,7 @@ async function chatCompletion({
         messages,
         effort,
         onToken,
+        onThought,
         signal,
       });
     case "anthropic":

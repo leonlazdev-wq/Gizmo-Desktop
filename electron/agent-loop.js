@@ -2,7 +2,8 @@
  * Local multi-step agent loop for Code Mode and Work Mode.
  * Wires all upgraded Antigravity/Codex-grade workspace tools, Gizmo web/utility
  * tools, auto-activating Agent Browser tools, optional Skydive desktop tools,
- * active skills, repo snapshots, and the elite system prompt engine.
+ * active skills, repo snapshots, bulletproof multi-format tool-call parsing,
+ * multi-tool batching, live stream sanitization, and the elite system prompt.
  */
 
 const { chatCompletion } = require("./provider-client");
@@ -30,6 +31,78 @@ const {
 } = require("./gizmo-tools");
 const { getActiveSkills, buildActiveSkillsPrompt } = require("./skills-store");
 const { buildSystemPrompt: buildEliteSystemPrompt } = require("./system-prompt");
+
+const TOOL_ALIASES = {
+  list_dir: "list_files",
+  listdir: "list_files",
+  ls: "list_files",
+  read: "read_file",
+  cat: "read_file",
+  view_file: "read_file",
+  write: "write_file",
+  create_file: "write_file",
+  edit: "edit_file",
+  replace_in_file: "edit_file",
+  patch_file: "edit_file",
+  search: "grep_search",
+  grep: "grep_search",
+  ripgrep: "grep_search",
+  find: "find_files",
+  glob: "find_files",
+  glob_files: "find_files",
+  outline: "file_outline",
+  symbols: "file_outline",
+  bash: "run_command",
+  shell: "run_command",
+  exec: "run_command",
+  terminal: "run_command",
+  execute_command: "run_command",
+  set_goal: "goal_plan",
+  update_goal: "goal_plan",
+  set_goal_plan: "goal_plan",
+  artifact: "create_artifact",
+  browser_test: "browser_test_feature",
+  browser_open_and_test: "browser_test_feature",
+  open_browser: "browser_test_feature",
+};
+
+const WORKSPACE_TOOL_NAMES = new Set([
+  "list_files",
+  "find_files",
+  "read_file",
+  "file_outline",
+  "grep_search",
+  "search_code",
+  "write_file",
+  "edit_file",
+  "multi_edit",
+  "revert_file",
+  "run_command",
+  "git_status",
+  "git_diff",
+  "git_log",
+  "fetch_url",
+]);
+
+const MUTATING_TOOLS = new Set([
+  "write_file",
+  "edit_file",
+  "multi_edit",
+  "revert_file",
+  "run_command",
+  "skydive_run",
+]);
+
+const ALL_KNOWN_TOOLS = new Set([
+  ...WORKSPACE_TOOL_NAMES,
+  ...GIZMO_WEB_TOOL_DEFINITIONS.map((d) => d.name),
+  ...BROWSER_TOOL_DEFINITIONS.map((d) => d.name),
+  ...SKYDIVE_TOOL_DEFINITIONS.map((d) => d.name),
+  "goal_plan",
+  "set_goal_plan",
+  "create_artifact",
+  ...Object.keys(TOOL_ALIASES),
+]);
 
 function getToolSpecsForMode(mode = "code", { skydiveEnabled = false } = {}) {
   const seen = new Set();
@@ -94,24 +167,433 @@ function buildSystemPrompt({
   });
 }
 
-function extractToolCall(text) {
-  const raw = String(text || "");
-  const xmlMatch = raw.match(/<tool_call>\s*([\s\S]*?)\s*<\/tool_call>/i);
-  if (xmlMatch) {
-    try {
-      const parsed = JSON.parse(xmlMatch[1]);
-      if (parsed && typeof parsed.tool === "string") {
-        return {
-          tool: parsed.tool,
-          params: parsed.params && typeof parsed.params === "object" ? parsed.params : {},
-          preamble: raw.slice(0, xmlMatch.index).trim(),
-        };
+function canonicalToolName(rawName) {
+  const key = String(rawName || "").trim();
+  if (!key) return "";
+  const lower = key.toLowerCase();
+  return TOOL_ALIASES[lower] || key;
+}
+
+function normalizeToolParams(toolName, rawParams) {
+  let params = {};
+  if (typeof rawParams === "string" && rawParams.trim()) {
+    const parsed = tryParseLenientJson(rawParams);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      params = { ...parsed };
+    }
+  } else if (rawParams && typeof rawParams === "object" && !Array.isArray(rawParams)) {
+    params = { ...rawParams };
+  }
+
+  // Common path aliases
+  if (params.path === undefined) {
+    const altPath = params.file_path ?? params.filepath ?? params.filename ?? params.file;
+    if (altPath !== undefined) params.path = altPath;
+  }
+  // Directory aliases for list_files / find_files
+  if ((toolName === "list_files" || toolName === "find_files") && params.dir === undefined) {
+    const altDir = params.directory ?? params.folder ?? params.cwd ?? params.path;
+    if (altDir !== undefined) params.dir = altDir;
+  }
+  // Shell command aliases
+  if (toolName === "run_command" && params.command === undefined) {
+    const altCmd = params.cmd ?? params.script ?? params.shell;
+    if (altCmd !== undefined) params.command = altCmd;
+  }
+  // Edit aliases
+  if (toolName === "edit_file") {
+    if (params.target === undefined) {
+      const altTarget = params.old_str ?? params.old_text ?? params.old ?? params.find ?? params.search;
+      if (altTarget !== undefined) params.target = altTarget;
+    }
+    if (params.replacement === undefined) {
+      const altRep = params.new_str ?? params.new_text ?? params.new ?? params.replace;
+      if (altRep !== undefined) params.replacement = altRep;
+    }
+  }
+  // Search aliases
+  if ((toolName === "grep_search" || toolName === "search_code") && params.query === undefined) {
+    const altQ = params.pattern ?? params.search_term ?? params.text ?? params.regex_pattern;
+    if (altQ !== undefined) params.query = altQ;
+  }
+  return params;
+}
+
+function tryParseLenientJson(rawStr) {
+  const s = String(rawStr || "").trim();
+  if (!s) return null;
+  try {
+    return JSON.parse(s);
+  } catch {
+    // Strip markdown code fence if wrapped inside XML
+    const unfenced = s
+      .replace(/^```(?:json|tool_call|tool)?\s*/i, "")
+      .replace(/\s*```$/, "")
+      .trim();
+    if (unfenced !== s) {
+      try {
+        return JSON.parse(unfenced);
+      } catch {
+        // continue
       }
+    }
+    // Strip trailing commas before } or ] and escape bare newlines inside strings
+    let repaired = unfenced.replace(/,\s*([}\]])/g, "$1");
+    let out = "";
+    let inString = false;
+    let escaped = false;
+    for (let i = 0; i < repaired.length; i++) {
+      const ch = repaired[i];
+      if (inString) {
+        if (escaped) {
+          out += ch;
+          escaped = false;
+        } else if (ch === "\\") {
+          out += ch;
+          escaped = true;
+        } else if (ch === '"') {
+          out += ch;
+          inString = false;
+        } else if (ch === "\n") {
+          out += "\\n";
+        } else if (ch === "\r") {
+          out += "\\r";
+        } else if (ch === "\t") {
+          out += "\\t";
+        } else {
+          out += ch;
+        }
+      } else {
+        if (ch === '"') inString = true;
+        out += ch;
+      }
+    }
+    try {
+      return JSON.parse(out);
     } catch {
       return null;
     }
   }
-  return null;
+}
+
+function coerceParsedToToolCalls(parsed, allowedSet, { requireKnown = false } = {}) {
+  if (!parsed) return [];
+  if (Array.isArray(parsed)) {
+    const list = [];
+    for (const item of parsed) {
+      list.push(...coerceParsedToToolCalls(item, allowedSet, { requireKnown }));
+    }
+    return list;
+  }
+  if (typeof parsed !== "object") return [];
+
+  // OpenAI-style wrapper: { tool_calls: [...] }
+  if (Array.isArray(parsed.tool_calls)) {
+    return coerceParsedToToolCalls(parsed.tool_calls, allowedSet, { requireKnown });
+  }
+
+  let rawTool = "";
+  let rawParams = null;
+
+  if (typeof parsed.tool === "string") {
+    rawTool = parsed.tool;
+    rawParams = parsed.params ?? parsed.arguments ?? parsed.args ?? parsed.input ?? {};
+  } else if (typeof parsed.name === "string" && (parsed.params !== undefined || parsed.arguments !== undefined || parsed.args !== undefined || parsed.input !== undefined)) {
+    rawTool = parsed.name;
+    rawParams = parsed.params ?? parsed.arguments ?? parsed.args ?? parsed.input ?? {};
+  } else if (parsed.function && typeof parsed.function === "object" && typeof parsed.function.name === "string") {
+    rawTool = parsed.function.name;
+    rawParams = parsed.function.arguments ?? parsed.function.params ?? parsed.function.args ?? {};
+  } else if (typeof parsed.action === "string" && parsed.action_input !== undefined) {
+    rawTool = parsed.action;
+    rawParams = parsed.action_input;
+  } else if (typeof parsed.tool_name === "string") {
+    rawTool = parsed.tool_name;
+    rawParams = parsed.params ?? parsed.arguments ?? parsed.args ?? parsed.parameters ?? {};
+  }
+
+  if (!rawTool) return [];
+  const canonical = canonicalToolName(rawTool);
+  if (requireKnown && allowedSet && !allowedSet.has(canonical) && !allowedSet.has(rawTool)) {
+    return [];
+  }
+
+  // If the model placed extra keys flat at the top level alongside "tool" without nesting in "params"
+  const metaKeys = new Set(["tool", "tool_name", "name", "params", "arguments", "args", "input", "parameters", "function", "action", "action_input", "type", "id"]);
+  const normalizedParams = normalizeToolParams(canonical, rawParams);
+  if (Object.keys(normalizedParams).length === 0) {
+    const flatExtras = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (!metaKeys.has(k)) flatExtras[k] = v;
+    }
+    if (Object.keys(flatExtras).length > 0) {
+      return [{ tool: canonical, params: normalizeToolParams(canonical, flatExtras) }];
+    }
+  }
+  return [{ tool: canonical, params: normalizedParams }];
+}
+
+function scanBalancedJsonSpans(text) {
+  const spans = [];
+  const s = String(text || "");
+  let i = 0;
+  while (i < s.length) {
+    const open = s[i];
+    if (open !== "{" && open !== "[") {
+      i++;
+      continue;
+    }
+    const close = open === "{" ? "}" : "]";
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    let end = -1;
+    for (let j = i; j < s.length; j++) {
+      const ch = s[j];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (ch === "\\") escaped = true;
+        else if (ch === '"') inString = false;
+      } else {
+        if (ch === '"') inString = true;
+        else if (ch === open) depth++;
+        else if (ch === close) {
+          depth--;
+          if (depth === 0) {
+            end = j + 1;
+            break;
+          }
+        }
+      }
+    }
+    if (end > i) {
+      spans.push({ start: i, end, raw: s.slice(i, end) });
+      i = end;
+    } else {
+      i++;
+    }
+  }
+  return spans;
+}
+
+function overlaps(start, end, ranges) {
+  for (const r of ranges) {
+    if (start < r.end && end > r.start) return true;
+  }
+  return false;
+}
+
+function stripSpans(text, ranges) {
+  if (!ranges.length) return String(text || "").trim();
+  const sorted = [...ranges].sort((a, b) => a.start - b.start);
+  let out = "";
+  let cursor = 0;
+  for (const r of sorted) {
+    if (r.start > cursor) out += text.slice(cursor, r.start);
+    cursor = Math.max(cursor, r.end);
+  }
+  if (cursor < text.length) out += text.slice(cursor);
+  return out
+    .replace(/<\/?(?:tool_call|function_call|tool_use|invoke)>/gi, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+/**
+ * Extracts ALL tool calls from a model reply across every common format:
+ * - XML tags: <tool_call>, <function_call>, <tool_use>, <invoke>, <|tool_call|>, [TOOL_CALL]
+ * - Unclosed trailing <tool_call>{...}
+ * - Fenced JSON code blocks (```json ... ```, ```tool_call ... ```)
+ * - Bare JSON objects/arrays (e.g. {"tool":"list_files","params":{"dir":"."}})
+ *
+ * Returns { calls: Array<{ tool, params }>, cleanText: string }.
+ */
+function extractToolCalls(text, allowedTools = null) {
+  const raw = String(text || "");
+  if (!raw.trim()) return { calls: [], cleanText: "" };
+
+  const allowedSet = new Set(ALL_KNOWN_TOOLS);
+  if (allowedTools) {
+    for (const t of allowedTools) {
+      const name = typeof t === "string" ? t : t?.name;
+      if (name) allowedSet.add(canonicalToolName(name));
+    }
+  }
+
+  const found = []; // { start, end, calls }
+  const takenRanges = [];
+
+  // 1. Explicit XML / delimiter-wrapped tool calls (highest priority, multiple supported)
+  const tagPatterns = [
+    /<tool_call>\s*([\s\S]*?)\s*<\/tool_call>/gi,
+    /<function_call>\s*([\s\S]*?)\s*<\/function_call>/gi,
+    /<tool_use>\s*([\s\S]*?)\s*<\/tool_use>/gi,
+    /<invoke>\s*([\s\S]*?)\s*<\/invoke>/gi,
+    /<\|tool_call\|>\s*([\s\S]*?)\s*<\|\/tool_call\|>/gi,
+    /\[TOOL_CALL\]\s*([\s\S]*?)\s*\[\/TOOL_CALL\]/gi,
+  ];
+  for (const re of tagPatterns) {
+    let m;
+    while ((m = re.exec(raw)) !== null) {
+      const start = m.index;
+      const end = m.index + m[0].length;
+      if (overlaps(start, end, takenRanges)) continue;
+      const parsed = tryParseLenientJson(m[1]);
+      let calls = coerceParsedToToolCalls(parsed, allowedSet, { requireKnown: false });
+      if (!calls.length) {
+        // Sometimes multiple JSON objects sit inside one <tool_call>...</tool_call>
+        for (const span of scanBalancedJsonSpans(m[1])) {
+          const p = tryParseLenientJson(span.raw);
+          calls.push(...coerceParsedToToolCalls(p, allowedSet, { requireKnown: false }));
+        }
+      }
+      if (calls.length) {
+        found.push({ start, end, calls });
+        takenRanges.push({ start, end });
+      }
+    }
+  }
+
+  // 2. Unclosed <tool_call> / <function_call> at the end of a response (truncated or missing closing tag)
+  const unclosedRe = /<(?:tool_call|function_call|tool_use)>\s*([\s\S]+)$/i;
+  const unclosedMatch = raw.match(unclosedRe);
+  if (unclosedMatch) {
+    const start = unclosedMatch.index;
+    const end = raw.length;
+    if (!overlaps(start, end, takenRanges)) {
+      const inner = unclosedMatch[1];
+      const spans = scanBalancedJsonSpans(inner);
+      const calls = [];
+      for (const span of spans) {
+        const parsed = tryParseLenientJson(span.raw);
+        calls.push(...coerceParsedToToolCalls(parsed, allowedSet, { requireKnown: false }));
+      }
+      if (calls.length) {
+        found.push({ start, end, calls });
+        takenRanges.push({ start, end });
+      }
+    }
+  }
+
+  // 3. Fenced JSON / tool_call blocks whose JSON names a known tool
+  const fenceRe = /```(?:json|tool_call|tool|javascript|js)?\s*\n([\s\S]*?)```/gi;
+  let fm;
+  while ((fm = fenceRe.exec(raw)) !== null) {
+    const start = fm.index;
+    const end = fm.index + fm[0].length;
+    if (overlaps(start, end, takenRanges)) continue;
+    const body = fm[1].trim();
+    const parsed = tryParseLenientJson(body);
+    let calls = coerceParsedToToolCalls(parsed, allowedSet, { requireKnown: true });
+    if (!calls.length) {
+      for (const span of scanBalancedJsonSpans(body)) {
+        const p = tryParseLenientJson(span.raw);
+        calls.push(...coerceParsedToToolCalls(p, allowedSet, { requireKnown: true }));
+      }
+    }
+    if (calls.length) {
+      found.push({ start, end, calls });
+      takenRanges.push({ start, end });
+    }
+  }
+
+  // 4. Bare JSON objects/arrays anywhere in the reply (e.g. {"tool":"list_files","params":{"dir":"."}})
+  //    Strictly validated against allowedSet so prose JSON examples are never misfired.
+  for (const span of scanBalancedJsonSpans(raw)) {
+    if (overlaps(span.start, span.end, takenRanges)) continue;
+    if (!/"(?:tool|tool_name|name|function|action|tool_calls)"\s*:/.test(span.raw)) continue;
+    const parsed = tryParseLenientJson(span.raw);
+    const calls = coerceParsedToToolCalls(parsed, allowedSet, { requireKnown: true });
+    if (calls.length) {
+      found.push({ start: span.start, end: span.end, calls });
+      takenRanges.push({ start: span.start, end: span.end });
+    }
+  }
+
+  found.sort((a, b) => a.start - b.start);
+  const allCalls = found.flatMap((f) => f.calls);
+  const cleanText = stripSpans(raw, takenRanges);
+  return { calls: allCalls, cleanText };
+}
+
+/** Backwards-compatible helper returning the first extracted tool call (or null). */
+function extractToolCall(text, allowedTools = null) {
+  const { calls, cleanText } = extractToolCalls(text, allowedTools);
+  if (!calls.length) return null;
+  return {
+    tool: calls[0].tool,
+    params: calls[0].params,
+    preamble: cleanText,
+  };
+}
+
+/**
+ * Buffers streamed tokens so raw tool-call XML or bare tool JSON never flashes
+ * into the visible chat bubble while prose streams smoothly.
+ */
+function createStreamSanitizer(emitToken) {
+  let full = "";
+  let emittedLen = 0;
+  let suppressed = false;
+
+  const TOOL_START_PATTERNS = [
+    /<tool_call\b/i,
+    /<function_call\b/i,
+    /<tool_use\b/i,
+    /<invoke\b/i,
+    /<\|tool_call\|>/i,
+    /\[TOOL_CALL\]/i,
+    /```(?:tool_call|tool)\b/i,
+    /(?:^|\n)\s*\{\s*"(?:tool|tool_name|function|tool_calls)"\s*:/,
+    /(?:^|\n)\s*\{\s*"name"\s*:\s*"[a-z0-9_]+"[\s\S]{0,40}"(?:params|arguments|args|input)"\s*:/i,
+    /(?:^|\n)\s*```json\s*\n\s*\{\s*"(?:tool|tool_name|name|function)"\s*:/i,
+  ];
+
+  // Hold back a small tail when the tail could be the opening prefix of a tool marker
+  const TAIL_HOLD_RE = /(<[a-z_|[\]]*|```[a-z_]*\s*\n?\s*\{?|\n\s*\{\s*(?:"(?:t|to|too|tool|n|na|nam|name|f|fu|fun|func|a|ac|act)[^"]*"?\s*:?\s*)?)$/i;
+
+  return {
+    push(tok) {
+      if (!tok) return;
+      full += tok;
+      if (suppressed) return;
+
+      for (const re of TOOL_START_PATTERNS) {
+        const m = full.match(re);
+        if (m) {
+          const safeEnd = m.index;
+          if (safeEnd > emittedLen) {
+            emitToken(full.slice(emittedLen, safeEnd));
+            emittedLen = safeEnd;
+          }
+          suppressed = true;
+          return;
+        }
+      }
+
+      let safeEnd = full.length;
+      const tailSlice = full.slice(Math.max(emittedLen, full.length - 64));
+      const holdMatch = tailSlice.match(TAIL_HOLD_RE);
+      if (holdMatch && holdMatch[0].length > 0) {
+        safeEnd = full.length - holdMatch[0].length;
+      }
+
+      if (safeEnd > emittedLen) {
+        emitToken(full.slice(emittedLen, safeEnd));
+        emittedLen = safeEnd;
+      }
+    },
+    flush() {
+      if (suppressed) return;
+      if (full.length > emittedLen) {
+        emitToken(full.slice(emittedLen));
+        emittedLen = full.length;
+      }
+    },
+    wasSuppressed() {
+      return suppressed;
+    },
+  };
 }
 
 function formatUserMessageWithAttachments(userMessage, attachments = []) {
@@ -153,11 +635,13 @@ function formatUserMessageWithAttachments(userMessage, attachments = []) {
 }
 
 async function dispatchDesktopTool(
-  name,
+  rawName,
   params,
   { workspacePath, settings = {}, onEvent, skydiveHandlers, BrowserWindowCtor } = {},
 ) {
-  const args = params && typeof params === "object" ? params : {};
+  const name = canonicalToolName(rawName);
+  const args = normalizeToolParams(name, params);
+
   switch (name) {
     case "web_search":
       return { ok: true, result: await webSearch(args.query, args.count) };
@@ -267,8 +751,16 @@ async function dispatchDesktopTool(
       onEvent?.({ type: "goal_plan", plan });
       return { ok: true, result: { updated: true, stepCount: steps.length } };
     }
-    default:
+    default: {
+      if (WORKSPACE_TOOL_NAMES.has(name) && name !== "fetch_url" && !workspacePath) {
+        return {
+          ok: false,
+          error:
+            "No repository folder is currently open in Gizmo Desktop. Tell the user to click 'Open folder' in the top bar so you can inspect and edit their repo.",
+        };
+      }
       return executeWorkspaceTool(name, args, workspacePath);
+    }
   }
 }
 
@@ -350,12 +842,18 @@ async function runAgentTurn({
       : 8;
 
   let finalReply = "";
+  let allThinking = "";
   const toolCalls = [];
   const mutatingEditTools = new Set(["write_file", "edit_file", "multi_edit", "revert_file", "run_command"]);
 
   for (let round = 0; round < maxRounds; round++) {
     if (signal?.aborted) throw new Error("Cancelled");
-    let streamed = "";
+    onEvent?.({ type: "round_start", round });
+
+    const sanitizer = createStreamSanitizer((safeTok) => {
+      onEvent?.({ type: "token", token: safeTok, round });
+    });
+
     const reply = await chatCompletionFn({
       settings,
       provider,
@@ -364,94 +862,164 @@ async function runAgentTurn({
       effort,
       useWebChat: false,
       signal,
+      onThought: (thoughtTok) => {
+        if (!thoughtTok) return;
+        allThinking += thoughtTok;
+        onEvent?.({ type: "thinking", token: thoughtTok, round });
+      },
       onToken: (tok) => {
-        streamed += tok;
-        if (!streamed.includes("<tool_call>")) {
-          onEvent?.({ type: "token", token: tok, round });
-        }
+        sanitizer.push(tok);
       },
     });
 
-    const call = extractToolCall(reply);
-    if (!call) {
-      finalReply = reply;
+    const { calls, cleanText } = extractToolCalls(reply, toolSpecs);
+    if (!calls.length) {
+      sanitizer.flush();
+      finalReply = cleanText || String(reply || "").trim();
       break;
     }
 
-    const callId = `tc-${Date.now()}-${round}`;
-    const entry = {
-      id: callId,
-      tool: call.tool,
-      params: call.params,
-      status: "running",
-      result: null,
-    };
-    toolCalls.push(entry);
+    // Replace streamed text for this round with the sanitized prose preamble (no raw JSON)
+    onEvent?.({ type: "round_text", text: cleanText, round });
 
-    // Codex-style Approval Mode gate in Code Mode:
-    // - suggest: ask before edits, reverts, and run_command
-    // - auto_edit: auto-apply file edits, ask before run_command
-    // - full_auto: execute autonomously
-    const needsApproval =
-      normalizedMode === "code" &&
-      typeof requestApproval === "function" &&
-      ((approvalMode === "suggest" && mutatingEditTools.has(call.tool)) ||
-        (approvalMode === "auto_edit" && call.tool === "run_command"));
+    const roundResults = [];
+    const canParallelize = calls.length > 1 && calls.every((c) => !MUTATING_TOOLS.has(c.tool));
 
-    if (needsApproval) {
-      entry.status = "awaiting_approval";
-      onEvent?.({ type: "tool_approval_required", call: entry });
-      const approved = await requestApproval(entry);
-      if (!approved) {
-        entry.status = "error";
-        entry.result = { ok: false, error: "Denied by user" };
-        onEvent?.({ type: "tool_result", call: entry });
-        messages.push({ role: "assistant", content: reply });
-        messages.push({
-          role: "user",
-          content: `The user declined to approve ${call.tool}. Respect their decision and suggest an alternative or stop.`,
-        });
-        continue;
+    const executeSingleCall = async (call, callIdx) => {
+      const callId = `tc-${Date.now()}-${round}-${callIdx}`;
+      const startedAt = Date.now();
+      const entry = {
+        id: callId,
+        tool: call.tool,
+        params: call.params,
+        status: "running",
+        startedAt,
+        durationMs: 0,
+        result: null,
+      };
+      toolCalls.push(entry);
+
+      const needsApproval =
+        normalizedMode === "code" &&
+        typeof requestApproval === "function" &&
+        ((approvalMode === "suggest" && mutatingEditTools.has(call.tool)) ||
+          (approvalMode === "auto_edit" && call.tool === "run_command"));
+
+      if (needsApproval) {
+        entry.status = "awaiting_approval";
+        onEvent?.({ type: "tool_approval_required", call: { ...entry } });
+        const approved = await requestApproval(entry);
+        if (!approved) {
+          entry.status = "error";
+          entry.durationMs = Date.now() - startedAt;
+          entry.result = { ok: false, error: "Denied by user" };
+          onEvent?.({ type: "tool_result", call: { ...entry } });
+          return {
+            tool: call.tool,
+            denied: true,
+            result: entry.result,
+          };
+        }
+        entry.status = "running";
       }
-      entry.status = "running";
-    }
 
-    onEvent?.({ type: "tool_start", call: entry });
+      onEvent?.({ type: "tool_start", call: { ...entry } });
 
-    let toolResult;
-    try {
-      toolResult = await dispatchDesktopTool(call.tool, call.params, {
-        workspacePath,
-        settings,
-        onEvent,
-        skydiveHandlers,
-        BrowserWindowCtor,
-      });
-    } catch (err) {
-      toolResult = { ok: false, error: err.message };
+      let toolResult;
+      try {
+        toolResult = await dispatchDesktopTool(call.tool, call.params, {
+          workspacePath,
+          settings,
+          onEvent,
+          skydiveHandlers,
+          BrowserWindowCtor,
+        });
+      } catch (err) {
+        toolResult = { ok: false, error: err?.message || String(err) };
+      }
+      entry.status = toolResult?.ok ? "done" : "error";
+      entry.durationMs = Date.now() - startedAt;
+      entry.result = toolResult;
+      onEvent?.({ type: "tool_result", call: { ...entry } });
+
+      return {
+        tool: call.tool,
+        denied: false,
+        result: toolResult,
+      };
+    };
+
+    if (canParallelize) {
+      const settled = await Promise.all(calls.map((c, idx) => executeSingleCall(c, idx)));
+      roundResults.push(...settled);
+    } else {
+      for (let idx = 0; idx < calls.length; idx++) {
+        if (signal?.aborted) throw new Error("Cancelled");
+        roundResults.push(await executeSingleCall(calls[idx], idx));
+      }
     }
-    entry.status = toolResult.ok ? "done" : "error";
-    entry.result = toolResult;
-    onEvent?.({ type: "tool_result", call: entry });
 
     messages.push({ role: "assistant", content: reply });
+
+    const perToolBudget = Math.max(3500, Math.floor(16000 / Math.max(1, roundResults.length)));
+    const resultBlocks = roundResults.map((r) => {
+      if (r.denied) {
+        return `The user declined to approve ${r.tool}. Respect their decision and suggest an alternative or stop.`;
+      }
+      const serialized = JSON.stringify(r.result);
+      const clipped =
+        serialized.length > perToolBudget
+          ? `${serialized.slice(0, perToolBudget)}... (truncated)`
+          : serialized;
+      return `Tool result for ${r.tool}:\n\`\`\`json\n${clipped}\n\`\`\``;
+    });
+
     messages.push({
       role: "user",
-      content: `Tool result for ${call.tool}:\n\`\`\`json\n${JSON.stringify(toolResult).slice(
-        0,
-        14000,
-      )}\n\`\`\`\nContinue solving the user's request.`,
+      content: `${resultBlocks.join("\n\n")}\n\nContinue solving the user's request. When calling another tool, wrap it in <tool_call>{"tool":"...","params":{...}}</tool_call>. When you have enough information, give a clear, complete final answer.`,
     });
   }
 
-  onEvent?.({ type: "done", reply: finalReply, toolCalls });
-  return { reply: finalReply, toolCalls };
+  // Never end with an empty reply if the tool loop hit maxRounds
+  if (!finalReply && toolCalls.length > 0 && !signal?.aborted) {
+    onEvent?.({ type: "round_start", round: maxRounds });
+    messages.push({
+      role: "user",
+      content:
+        "You have completed your tool calls for this turn. Do NOT call any more tools. Provide a clear, concise, thorough final answer to the user based on all tool outputs gathered above.",
+    });
+    const synthesis = await chatCompletionFn({
+      settings,
+      provider,
+      model,
+      messages,
+      effort,
+      useWebChat: false,
+      signal,
+      onToken: (tok) => {
+        onEvent?.({ type: "token", token: tok, round: maxRounds });
+      },
+    });
+    const { cleanText } = extractToolCalls(synthesis, toolSpecs);
+    finalReply = cleanText || String(synthesis || "").trim();
+  }
+
+  onEvent?.({
+    type: "done",
+    reply: finalReply,
+    thinking: allThinking || undefined,
+    toolCalls,
+  });
+  return { reply: finalReply, thinking: allThinking || undefined, toolCalls };
 }
 
 module.exports = {
+  TOOL_ALIASES,
   getToolSpecsForMode,
   buildSystemPrompt,
+  extractToolCalls,
   extractToolCall,
+  createStreamSanitizer,
   formatUserMessageWithAttachments,
   dispatchDesktopTool,
   runAgentTurn,

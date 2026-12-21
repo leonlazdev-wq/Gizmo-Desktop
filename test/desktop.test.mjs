@@ -18,7 +18,9 @@ const { parseSkydiveAction, SkydiveEngine } = require("../electron/skydive/engin
 const { DesktopDriver } = require("../electron/skydive/desktop-driver");
 const {
   getToolSpecsForMode,
+  extractToolCalls,
   extractToolCall,
+  createStreamSanitizer,
   dispatchDesktopTool,
   runAgentTurn,
 } = require("../electron/agent-loop");
@@ -1213,5 +1215,127 @@ test("agent-loop auto-browser tools emit browser_activated and browser_update ev
     assert.equal(skyEvents[0].goal, "Open calculator");
   } finally {
     await site.close();
+  }
+});
+
+test("extractToolCalls parses bare JSON, fenced JSON, unclosed XML, aliases, and multi-tool batches without false positives", () => {
+  // 1. Exact bare JSON format emitted by FreeLLMAPI/cloud models
+  const bareReply =
+    'Let me take a proper look at the repo structure before giving you an honest take.\n\n{"tool":"list_files","params":{"dir":".","max_entries":100}}';
+  const bare = extractToolCalls(bareReply);
+  assert.equal(bare.calls.length, 1);
+  assert.equal(bare.calls[0].tool, "list_files");
+  assert.deepEqual(bare.calls[0].params, { dir: ".", max_entries: 100 });
+  assert.equal(
+    bare.cleanText,
+    "Let me take a proper look at the repo structure before giving you an honest take.",
+  );
+
+  // 2. Fenced JSON with name/arguments + file_path alias
+  const fencedReply =
+    'Checking README:\n```json\n{"name":"read","arguments":{"file_path":"README.md","start_line":1}}\n```';
+  const fenced = extractToolCalls(fencedReply);
+  assert.equal(fenced.calls.length, 1);
+  assert.equal(fenced.calls[0].tool, "read_file");
+  assert.equal(fenced.calls[0].params.path, "README.md");
+  assert.equal(fenced.cleanText, "Checking README:");
+
+  // 3. Unclosed <tool_call> + OpenAI stringified function arguments
+  const unclosedReply =
+    '<tool_call>{"function":{"name":"grep","arguments":"{\\"pattern\\":\\"hello\\"}"}}';
+  const unclosed = extractToolCalls(unclosedReply);
+  assert.equal(unclosed.calls.length, 1);
+  assert.equal(unclosed.calls[0].tool, "grep_search");
+  assert.equal(unclosed.calls[0].params.query, "hello");
+
+  // 4. Multi-tool batch in one turn
+  const multiReply = [
+    '<tool_call>{"tool":"list_files","params":{"dir":"."}}</tool_call>',
+    '<tool_call>{"tool":"git_status","params":{}}</tool_call>',
+  ].join("\n");
+  const multi = extractToolCalls(multiReply);
+  assert.equal(multi.calls.length, 2);
+  assert.equal(multi.calls[0].tool, "list_files");
+  assert.equal(multi.calls[1].tool, "git_status");
+  assert.equal(multi.cleanText, "");
+
+  // 5. Ordinary prose JSON with unknown tool name must NOT be misfired
+  const prose = 'Here is an example payload:\n{"tool":"not_a_real_tool","params":{"x":1}}';
+  const none = extractToolCalls(prose);
+  assert.equal(none.calls.length, 0);
+});
+
+test("runAgentTurn executes bare JSON tool calls end-to-end, suppresses raw JSON in streamed tokens, and synthesizes final reply", async () => {
+  const dir = makeTempDir();
+  try {
+    fs.writeFileSync(path.join(dir, "README.md"), "# Demo Repo\nHello Gizmo!\n");
+    fs.writeFileSync(path.join(dir, "index.js"), "console.log('hi');\n");
+
+    const events = [];
+    let round = 0;
+    const result = await runAgentTurn({
+      settings: { activeProvider: "gizmo", activeModel: "freellmapi:auto:best" },
+      mode: "code",
+      workspacePath: dir,
+      userMessage: "this repo what do you think of it",
+      onEvent: (e) => events.push(e),
+      chatCompletionFn: async ({ messages, onToken, onThought }) => {
+        round++;
+        if (round === 1) {
+          onThought?.("Inspecting workspace files first.");
+          const raw =
+            'Let me take a proper look at the repo structure.\n\n{"tool":"list_files","params":{"dir":".","max_entries":100}}';
+          for (const ch of raw.match(/.{1,7}/gs)) onToken?.(ch);
+          return raw;
+        }
+        if (round === 2) {
+          const lastUser = messages[messages.length - 1].content;
+          assert.match(lastUser, /README\.md/);
+          assert.match(lastUser, /index\.js/);
+          const raw2 =
+            '```json\n{"name":"read_file","arguments":{"file_path":"README.md"}}\n```';
+          for (const ch of raw2.match(/.{1,6}/gs)) onToken?.(ch);
+          return raw2;
+        }
+        const finalText = "This is a clean small repo with README.md and index.js.";
+        onToken?.(finalText);
+        return finalText;
+      },
+    });
+
+    assert.equal(result.toolCalls.length, 2);
+    assert.equal(result.toolCalls[0].tool, "list_files");
+    assert.equal(result.toolCalls[0].status, "done");
+    assert.equal(result.toolCalls[1].tool, "read_file");
+    assert.equal(result.toolCalls[1].status, "done");
+    assert.equal(result.reply, "This is a clean small repo with README.md and index.js.");
+    assert.match(result.thinking || "", /Inspecting workspace files/);
+
+    // Verify raw JSON tool call never streamed as visible tokens in round 0
+    const round0Tokens = events
+      .filter((e) => e.type === "token" && e.round === 0)
+      .map((e) => e.token)
+      .join("");
+    assert.ok(!round0Tokens.includes('"list_files"'), `Raw tool JSON leaked into stream: ${round0Tokens}`);
+    assert.ok(events.some((e) => e.type === "thinking"));
+
+    // Verify sanitizer directly on bare JSON streamed character-by-character
+    let streamedOut = "";
+    const san = createStreamSanitizer((t) => {
+      streamedOut += t;
+    });
+    for (const ch of 'Checking repo.\n\n{"tool":"list_files","params":{"dir":"."}}') {
+      san.push(ch);
+    }
+    san.flush();
+    assert.ok(!streamedOut.includes('"list_files"'), `Sanitizer leaked tool JSON: ${streamedOut}`);
+    assert.match(streamedOut, /Checking repo\./);
+
+    // Verify helpful error when workspacePath is empty
+    const noWs = await dispatchDesktopTool("list_files", { dir: "." }, { workspacePath: "" });
+    assert.equal(noWs.ok, false);
+    assert.match(noWs.error, /Open folder/i);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

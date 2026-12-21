@@ -77,6 +77,7 @@ export default function App() {
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [streamingText, setStreamingText] = useState("");
+  const [streamingThinking, setStreamingThinking] = useState("");
   const [streamingTools, setStreamingTools] = useState([]);
   const [pendingToolApproval, setPendingToolApproval] = useState(null);
   const activeReqRef = useRef(null);
@@ -323,7 +324,13 @@ export default function App() {
         return;
       }
 
-      if (evt.type === "token") {
+      if (evt.type === "round_start") {
+        setStreamingText("");
+      } else if (evt.type === "round_text") {
+        setStreamingText(evt.text || "");
+      } else if (evt.type === "thinking") {
+        setStreamingThinking((prev) => prev + (evt.token || ""));
+      } else if (evt.type === "token") {
         setStreamingText((prev) => prev + (evt.token || ""));
       } else if (evt.type === "browser_activated") {
         setBrowserState((prev) => ({
@@ -469,6 +476,7 @@ export default function App() {
               id: `m-${Date.now()}`,
               role: "assistant",
               content: evt.type === "done" ? evt.reply || "" : "",
+              thinking: evt.type === "done" ? evt.thinking || "" : "",
               error: evt.type === "error" ? evt.error : "",
               toolCalls: evt.toolCalls || [],
               provider: settings?.activeProvider,
@@ -481,6 +489,7 @@ export default function App() {
           return next;
         });
         setStreamingText("");
+        setStreamingThinking("");
         setStreamingTools([]);
       }
     },
@@ -724,6 +733,7 @@ export default function App() {
     setAttachments([]);
     setBusy(true);
     setStreamingText("");
+    setStreamingThinking("");
     setStreamingTools([]);
 
     const userMsg = {
@@ -896,6 +906,7 @@ export default function App() {
                     mode={mode}
                     messages={activeSession?.messages || []}
                     streamingText={streamingText}
+                    streamingThinking={streamingThinking}
                     streamingTools={streamingTools}
                     pendingToolApproval={pendingToolApproval}
                     onApproveTool={(approved) => {
