@@ -104,6 +104,7 @@ async function runTask(task, root, options, settings) {
   try {
     result = await runAgentTurn({
       settings: { ...settings, code: { ...settings.code, approvalMode: "suggest" } },
+      effort: settings.effort || "medium",
       provider: options.provider || settings.activeProvider,
       model: options.model || settings.activeModel,
       workspacePath: directory,
@@ -164,6 +165,7 @@ async function main() {
       result = report(options.mode, results, options.mode === "live" ? {
         provider: options.provider || settings.activeProvider,
         model: options.model || settings.activeModel,
+        effort: settings.effort || "medium",
       } : {});
     } finally {
       fs.rmSync(root, { recursive: true, force: true });

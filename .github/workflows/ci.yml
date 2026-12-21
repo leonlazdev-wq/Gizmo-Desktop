@@ -25,3 +25,9 @@ jobs:
         run: npm test
       - name: Build renderer
         run: npm run build:renderer
+      - name: Smoke-test Electron UI on Linux
+        if: matrix.node == 22 && runner.os == 'Linux'
+        run: xvfb-run -a node scripts/ui-smoke.js
+      - name: Smoke-test Electron UI on Windows
+        if: matrix.node == 22 && runner.os == 'Windows'
+        run: node scripts/ui-smoke.js

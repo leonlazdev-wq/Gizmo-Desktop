@@ -21,6 +21,7 @@
     "update:desktop": "node scripts/update-desktop.js",
     "icons": "node scripts/generate-icons.mjs",
     "test": "node --test",
+    "test:ui": "npm run build:renderer && node scripts/ui-smoke.js",
     "dist:linux": "npm run build:renderer && electron-builder --linux AppImage tar.gz --x64 --publish never",
     "dist:win": "npm run build:renderer && electron-builder --win nsis zip --x64 --publish never",
     "dist": "npm run build:renderer && electron-builder --publish never"

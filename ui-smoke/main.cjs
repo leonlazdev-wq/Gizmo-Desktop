@@ -1,0 +1,70 @@
+const { app, BrowserWindow } = require("electron");
+const fs = require("node:fs");
+const path = require("node:path");
+
+app.setPath("userData", process.env.GIZMO_UI_SMOKE_PROFILE);
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+app.whenReady().then(async () => {
+  const win = new BrowserWindow({
+    show: false, width: 1440, height: 900,
+    webPreferences: { preload: path.join(__dirname, "preload.cjs"), backgroundThrottling: false },
+  });
+  win.webContents.on("render-process-gone", (_event, details) => {
+    console.error("Renderer exited:", details.reason);
+    app.exit(1);
+  });
+  await win.loadFile(path.join(__dirname, "..", "dist", "index.html"));
+  const js = (code) => win.webContents.executeJavaScript(code);
+  async function until(code) {
+    for (let i = 0; i < 100; i++) {
+      const value = await js(code);
+      if (value) return value;
+      await delay(100);
+    }
+    throw new Error("Timed out waiting for " + code);
+  }
+  async function clickButton(text, startsWith = false) {
+    const match = startsWith ? "startsWith" : "includes";
+    await until("Array.from(document.querySelectorAll('button')).some(b => b.textContent.trim()." +
+      match + "(" + JSON.stringify(text) + "))");
+    await js("Array.from(document.querySelectorAll('button')).filter(b => b.textContent.trim()." +
+      match + "(" + JSON.stringify(text) + ")).at(-1).click()");
+  }
+
+  await until("document.body.innerText.includes('What should we build?')");
+  await clickButton("Settings", true);
+  await until("Array.from(document.querySelectorAll('nav button')).some(b => b.textContent.trim() === 'Code Mode')");
+  await clickButton("Code Mode", true);
+  await until("document.querySelector('#context-budget')?.value === '72000'");
+  await js("(() => { const el = document.querySelector('#context-budget'); " +
+    "Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, '48000'); " +
+    "el.dispatchEvent(new Event('input', { bubbles: true })); })()");
+  await clickButton("Save Settings");
+  await until("window.gizmo.getSettings().then(s => Number(s.code.contextBudgetChars) === 48000)");
+  await until("!document.querySelector('#context-budget')");
+  await js("document.querySelector('[aria-label=\"Open composer actions\"]').click()");
+  await clickButton("Built-in & custom instructions");
+  await until("document.body.innerText.includes('Skills Library') && document.body.innerText.includes('Component Tests')");
+  await js("document.querySelector('[aria-label=\"Close skills drawer\"]').click()");
+  await until("!document.querySelector('[aria-label=\"Skills Drawer\"]')");
+  await js("(() => { const el = document.querySelector('textarea'); " +
+    "Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, 'Test a component'); " +
+    "el.dispatchEvent(new Event('input', { bubbles: true })); })()");
+  await until("Array.from(document.querySelectorAll('button')).some(b => b.textContent.trim() === 'Send' && !b.disabled)");
+  await clickButton("Send");
+  await until("document.querySelector('[aria-label=\"Skills used for this response\"]')?.textContent.includes('Component Tests')");
+  await until("document.body.innerText.includes('Earlier context was condensed')");
+  await clickButton("Continue work");
+  await until("document.body.innerText.includes('Completed after retry.')");
+  if (process.env.GIZMO_UI_SMOKE_SCREENSHOT) {
+    const image = await win.webContents.capturePage();
+    fs.writeFileSync(process.env.GIZMO_UI_SMOKE_SCREENSHOT, image.toPNG());
+  }
+  console.log("UI smoke passed: settings, skills, streaming events and continuation.");
+  app.exit(0);
+}).catch((error) => {
+  console.error(error);
+  app.exit(1);
+});
+setTimeout(() => { console.error("UI smoke timed out."); app.exit(1); }, 30000);

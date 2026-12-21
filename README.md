@@ -146,14 +146,20 @@ npm test
 npm run build:renderer
 ```
 
-GitHub Actions runs these checks on Ubuntu and Windows with Node.js 20 and 22
-for changes to `main` and pull requests.
+For a graphical-session smoke test, run `npm run test:ui`. It builds the
+renderer and checks Code Mode settings, the Skills Library, streaming events
+and continuation in a hidden Electron window using temporary data and a
+simulated backend.
+
+GitHub Actions runs unit tests and renderer builds on Ubuntu and Windows with
+Node.js 20 and 22. It also runs the Electron smoke test with Node.js 22.
 
 ## Coding evaluation
 
-The `coding-v1` suite contains four small JavaScript tasks covering bug fixes,
-formatting, multi-file changes and regression tests. Each task has independent
-checks. Run the scripted smoke test without contacting a model.
+The `coding-v2` suite contains six JavaScript tasks covering bug fixes,
+formatting, multi-file changes, regression tests, asynchronous caching and undo
+history. Each task has independent checks. Run the scripted smoke test without
+contacting a model.
 
 ```bash
 node evals/coding-eval.js --demo
@@ -167,7 +173,7 @@ node evals/coding-eval.js --live --provider gizmo --model auto
 ```
 
 The report includes task results, elapsed time, tool calls and selected skills.
-The demo uses scripted answers and does not measure model quality. Four tasks
+The demo uses scripted answers and does not measure model quality. Six tasks
 provide a starting point for comparison and cannot establish overall parity.
 
 To compare another coding tool, prepare a separate set of task folders. Give
