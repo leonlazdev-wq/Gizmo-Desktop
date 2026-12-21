@@ -47,6 +47,7 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [streamingText, setStreamingText] = useState("");
   const [streamingTools, setStreamingTools] = useState([]);
+  const [pendingToolApproval, setPendingToolApproval] = useState(null);
   const activeReqRef = useRef(null);
 
   // Modals
@@ -150,9 +151,13 @@ export default function App() {
         setGoalPlan(evt.plan);
       } else if (evt.type === "artifact" && evt.artifact) {
         setArtifacts((prev) => [evt.artifact, ...prev.slice(0, 19)]);
+      } else if (evt.type === "tool_approval_required") {
+        setPendingToolApproval(evt.call);
       } else if (evt.type === "tool_start") {
+        setPendingToolApproval(null);
         setStreamingTools((prev) => [...prev, evt.call]);
       } else if (evt.type === "tool_result") {
+        setPendingToolApproval(null);
         setStreamingTools((prev) =>
           prev.map((c) => (c.id === evt.call.id ? evt.call : c)),
         );
@@ -168,6 +173,7 @@ export default function App() {
         }
       } else if (evt.type === "done" || evt.type === "error") {
         setBusy(false);
+        setPendingToolApproval(null);
         activeReqRef.current = null;
         setSessions((prev) => {
           const next = prev.map((s) => {
@@ -261,10 +267,11 @@ export default function App() {
   }, [switchMode]);
 
   const startSkydive = useCallback(
-    (goal, executionMode) => {
+    (goal, executionMode, typingSpeed) => {
       window.gizmo?.skydiveStart({
         goal,
         executionMode: executionMode || settings?.skydive?.executionMode || "act",
+        typingSpeed: typingSpeed || settings?.skydive?.typingSpeed || "fast",
         provider: settings?.activeProvider,
         model: settings?.activeModel,
       });
@@ -521,6 +528,11 @@ export default function App() {
                     messages={activeSession?.messages || []}
                     streamingText={streamingText}
                     streamingTools={streamingTools}
+                    pendingToolApproval={pendingToolApproval}
+                    onApproveTool={(approved) => {
+                      setPendingToolApproval(null);
+                      window.gizmo?.approveChatTool(approved);
+                    }}
                     busy={busy}
                     workspacePath={settings.workspacePath}
                     onPickWorkspace={handlePickWorkspace}
@@ -542,8 +554,13 @@ export default function App() {
                     onRefreshModels={refreshModels}
                     effort={settings.effort}
                     onChangeEffort={(effort) => updateSettings({ effort })}
+                    approvalMode={settings.code?.approvalMode || "auto_edit"}
+                    onChangeApprovalMode={(approvalMode) =>
+                      updateSettings({ code: { approvalMode } })
+                    }
                     activeSkillsCount={activeSkillsCount}
                     onOpenSkills={() => setSkillsOpen(true)}
+                    onOpenSettings={() => setSettingsOpen(true)}
                     wakeListening={wakeListening}
                     audioLevel={audioLevel}
                     onToggleWake={() => toggleWake(false)}

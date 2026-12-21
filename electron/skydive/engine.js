@@ -1,8 +1,11 @@
 /**
  * Gizmo Skydive ("Hey Gizmo") Real-Time Desktop Control Engine.
- * Captures the live screen, plans actions with a vision-capable model,
- * projects pointers/bounding-boxes/captions on the click-through overlay,
- * enforces safety approvals, and drives Linux & Windows via DesktopDriver.
+ *
+ * Strictly routes every vision step to the exact provider & model selected by
+ * the user. Supports clicking, double/triple clicking, dragging, multi-line
+ * writing (fast or human speed), hotkeys, browser/app launching, window focus,
+ * auto-minimizing Gizmo while acting, click-through overlay annotations, and
+ * safety approval gates.
  */
 
 const { chatCompletion } = require("../provider-client");
@@ -12,29 +15,36 @@ const DESTRUCTIVE_TERMS =
 
 const SKYDIVE_SYSTEM_PROMPT = `You are Gizmo Skydive — a real-time visual desktop operator triggered by "Hey Gizmo".
 You see a live screenshot of the user's screen (normalized coordinates: x from 0..1000 left-to-right, y from 0..1000 top-to-bottom).
+You can do ANYTHING on the desktop: open apps, navigate browsers, write full essays/messages/code, click buttons, drag windows/sliders, use shortcuts, scroll, and guide the user visually.
+
 Reply with EXACTLY ONE JSON object — no markdown fences, no extra prose outside the JSON:
 
 {
-  "thought": "short 1-sentence visual observation",
+  "thought": "short 1-sentence visual observation of what is on screen",
   "caption": "short friendly on-screen label for the user (max 60 chars)",
-  "action": "click | double_click | right_click | type | press | scroll | open_app | open_url | point | annotate | wait | finish",
+  "action": "click | double_click | triple_click | right_click | drag | type | write_text | press | scroll | open_app | open_url | focus_window | point | annotate | wait | finish",
   "x": 500,
   "y": 500,
+  "to_x": 650,
+  "to_y": 500,
   "box": {"x": 450, "y": 480, "w": 100, "h": 40},
-  "text": "text to type or finish message",
-  "key": "Ctrl+L or Enter or Escape",
+  "text": "text to type/write (supports multiple lines with \\n) or final answer",
+  "press_enter": false,
+  "key": "Ctrl+L or Enter or Escape or Alt+Tab",
   "dy": -350,
   "app": "firefox",
   "url": "https://...",
+  "window": "Firefox",
   "destructive": false
 }
 
 Rules:
 - Coordinates x,y MUST be 0..1000 relative to the screenshot you see.
-- To control a browser, you can open_url, press Ctrl+L then type+Enter, click tabs/buttons, or scroll.
-- In GUIDE mode, use "point" or "annotate" so the user sees exactly where to click.
-- Mark "destructive": true if clicking/typing will delete, buy, pay, send, publish, or submit something irreversible.
-- Call action="finish" with your clear summary in "text" as soon as the goal is accomplished.`;
+- To write inside a document, editor, or text box: click it first if not focused, then use "write_text" (or "type" with "press_enter": true for search/URL bars).
+- To control a browser: use "open_url", or press "Ctrl+L" then "type" with "press_enter": true, or click links/tabs/buttons.
+- In GUIDE mode, use "point" or "annotate" with "box" so the user sees where to act without clicking.
+- Mark "destructive": true if the action will delete, buy, pay, send, publish, or submit something irreversible.
+- Call action="finish" with a crisp summary in "text" as soon as the goal is accomplished.`;
 
 function parseSkydiveAction(raw) {
   const text = String(raw || "").trim();
@@ -59,12 +69,16 @@ function parseSkydiveAction(raw) {
       action: String(obj.action || "finish").toLowerCase(),
       x: Number.isFinite(Number(obj.x)) ? Number(obj.x) : 500,
       y: Number.isFinite(Number(obj.y)) ? Number(obj.y) : 500,
+      to_x: Number.isFinite(Number(obj.to_x)) ? Number(obj.to_x) : 500,
+      to_y: Number.isFinite(Number(obj.to_y)) ? Number(obj.to_y) : 500,
       box: obj.box && typeof obj.box === "object" ? obj.box : null,
       text: String(obj.text || ""),
+      press_enter: Boolean(obj.press_enter),
       key: String(obj.key || ""),
       dy: Number.isFinite(Number(obj.dy)) ? Number(obj.dy) : -350,
       app: String(obj.app || ""),
       url: String(obj.url || ""),
+      window: String(obj.window || ""),
       destructive: Boolean(obj.destructive),
     };
   } catch {
@@ -78,10 +92,12 @@ function parseSkydiveAction(raw) {
 }
 
 class SkydiveEngine {
-  constructor({ driver, sendOverlay, emitEvent }) {
+  constructor({ driver, sendOverlay, emitEvent, minimizeHost, restoreHost }) {
     this.driver = driver;
     this.sendOverlay = sendOverlay || (() => {});
     this.emitEvent = emitEvent || (() => {});
+    this.minimizeHost = minimizeHost || (() => {});
+    this.restoreHost = restoreHost || (() => {});
     this._abortController = null;
     this._pendingApproval = null;
     this.running = false;
@@ -98,6 +114,7 @@ class SkydiveEngine {
     }
     this.running = false;
     this.sendOverlay({ type: "clear" });
+    this.restoreHost();
     this.emitEvent({ type: "status", running: false, message: reason });
   }
 
@@ -113,12 +130,12 @@ class SkydiveEngine {
     if (policy === "auto") return false;
     if (["point", "annotate", "wait", "finish"].includes(step.action)) return false;
     if (policy === "every_click") return true;
-    // "destructive" default
     const combined = `${step.thought} ${step.caption} ${step.text} ${step.key} ${step.url}`;
     return Boolean(step.destructive || DESTRUCTIVE_TERMS.test(combined));
   }
 
   async _waitForApproval(step, stepIndex) {
+    this.restoreHost();
     this.emitEvent({
       type: "approval_required",
       stepIndex,
@@ -137,7 +154,7 @@ class SkydiveEngine {
     });
   }
 
-  async run({ goal, settings, executionMode, provider, model }) {
+  async run({ goal, settings, executionMode, provider, model, typingSpeed }) {
     if (this.running) {
       this.stop("Replaced by new Skydive task");
     }
@@ -146,16 +163,28 @@ class SkydiveEngine {
     this._abortController = ctrl;
     const mode = executionMode || settings.skydive?.executionMode || "act";
     const approvalPolicy = settings.skydive?.approvalPolicy || "destructive";
+    const speedMode = typingSpeed || settings.skydive?.typingSpeed || "fast";
+    const autoMinimize = settings.skydive?.autoMinimize !== false && mode === "act";
     const showOverlay = settings.skydive?.showOverlay !== false;
-    const maxSteps = Math.max(1, Math.min(30, Number(settings.skydive?.maxSteps) || 15));
+    const maxSteps = Math.max(1, Math.min(35, Number(settings.skydive?.maxSteps) || 20));
+
+    // Strictly use the selected provider + model (unless user explicitly set a vision override)
+    const activeProvider = provider || settings.activeProvider;
     const chosenModel = settings.skydive?.visionModel || model || settings.activeModel;
 
     this.emitEvent({
       type: "started",
       goal,
       executionMode: mode,
+      provider: activeProvider,
+      model: chosenModel,
       capabilities: this.driver.getCapabilities(),
     });
+
+    if (autoMinimize) {
+      this.minimizeHost();
+      await new Promise((r) => setTimeout(r, 320));
+    }
 
     const history = [];
 
@@ -173,18 +202,24 @@ class SkydiveEngine {
           height: shot.height,
         });
 
-        this.emitEvent({ type: "phase", step: i, phase: "thinking", message: "Planning next move..." });
+        this.emitEvent({
+          type: "phase",
+          step: i,
+          phase: "thinking",
+          message: `Planning with ${activeProvider}:${chosenModel}...`,
+        });
+
         const promptMessages = [
           { role: "system", content: SKYDIVE_SYSTEM_PROMPT },
           {
             role: "user",
             content: [
               `Goal: ${goal}`,
-              `Execution mode: ${mode.toUpperCase()}`,
+              `Execution mode: ${mode.toUpperCase()} | Typing speed: ${speedMode.toUpperCase()}`,
               `Step: ${i} of ${maxSteps}`,
               history.length
                 ? `Previous actions:\n${history
-                    .slice(-6)
+                    .slice(-8)
                     .map((h) => `- Step ${h.step}: ${h.action} (${h.caption}) -> ${h.outcome}`)
                     .join("\n")}`
                 : "No actions taken yet.",
@@ -196,7 +231,7 @@ class SkydiveEngine {
 
         const raw = await chatCompletion({
           settings,
-          provider: provider || settings.activeProvider,
+          provider: activeProvider,
           model: chosenModel,
           messages: promptMessages,
           effort: settings.effort || "medium",
@@ -226,15 +261,13 @@ class SkydiveEngine {
           break;
         }
 
-        // Dry run: plan & visualize only, never mutate OS
         if (mode === "dry_run") {
           history.push({ step: i, action: step.action, caption: step.caption, outcome: "dry-run previewed" });
           this.emitEvent({ type: "action_done", stepIndex: i, step, outcome: "Dry Run preview only" });
-          await new Promise((r) => setTimeout(r, 900));
+          await new Promise((r) => setTimeout(r, 850));
           continue;
         }
 
-        // Guide mode: only point/annotate visually
         if (mode === "guide") {
           history.push({ step: i, action: "point", caption: step.caption, outcome: "highlighted on screen" });
           this.emitEvent({
@@ -251,7 +284,6 @@ class SkydiveEngine {
           break;
         }
 
-        // Act mode: check approval policy
         if (this._needsApproval(step, approvalPolicy)) {
           const allowed = await this._waitForApproval(step, i);
           if (!allowed || ctrl.signal.aborted) {
@@ -259,9 +291,12 @@ class SkydiveEngine {
             this.emitEvent({ type: "completed", summary: "Stopped: action was not approved.", steps: i });
             break;
           }
+          if (autoMinimize) {
+            this.minimizeHost();
+            await new Promise((r) => setTimeout(r, 260));
+          }
         }
 
-        // Execute OS action
         let outcome = "ok";
         try {
           switch (step.action) {
@@ -273,21 +308,34 @@ class SkydiveEngine {
               await this.driver.click(step.x, step.y, "left", 2, ctrl.signal);
               outcome = `Double-clicked (${step.x}, ${step.y})`;
               break;
+            case "triple_click":
+              await this.driver.click(step.x, step.y, "left", 3, ctrl.signal);
+              outcome = `Triple-clicked (${step.x}, ${step.y})`;
+              break;
             case "right_click":
               await this.driver.click(step.x, step.y, "right", 1, ctrl.signal);
               outcome = `Right-clicked (${step.x}, ${step.y})`;
               break;
+            case "drag":
+              await this.driver.drag(step.x, step.y, step.to_x, step.to_y, ctrl.signal);
+              outcome = `Dragged (${step.x},${step.y}) -> (${step.to_x},${step.to_y})`;
+              break;
             case "type":
-              await this.driver.type(step.text, ctrl.signal);
-              outcome = `Typed ${step.text.length} chars`;
+            case "write_text":
+              await this.driver.type(step.text, ctrl.signal, {
+                speedMode,
+                pressEnter: step.press_enter,
+              });
+              outcome = `Wrote ${step.text.length} chars (${speedMode})${step.press_enter ? " + Enter" : ""}`;
               break;
             case "press":
+            case "hotkey":
               await this.driver.press(step.key, ctrl.signal);
               outcome = `Pressed ${step.key}`;
               break;
             case "scroll":
-              await this.driver.scroll(step.dy, ctrl.signal);
-              outcome = `Scrolled ${step.dy}px`;
+              await this.driver.scroll(step.dy, ctrl.signal, { x: step.x, y: step.y });
+              outcome = `Scrolled ${step.dy}px at (${step.x}, ${step.y})`;
               break;
             case "open_url":
               await this.driver.openUrl(step.url);
@@ -296,6 +344,10 @@ class SkydiveEngine {
             case "open_app":
               await this.driver.openApp(step.app);
               outcome = `Launched ${step.app}`;
+              break;
+            case "focus_window":
+              await this.driver.focusWindow(step.window || step.app, ctrl.signal);
+              outcome = `Focused ${step.window || step.app}`;
               break;
             case "point":
             case "annotate":
@@ -315,8 +367,7 @@ class SkydiveEngine {
         history.push({ step: i, action: step.action, caption: step.caption, outcome });
         this.emitEvent({ type: "action_done", stepIndex: i, step, outcome });
 
-        // Brief settle so target window paints before next screenshot
-        await new Promise((r) => setTimeout(r, 380));
+        await new Promise((r) => setTimeout(r, 340));
       }
     } catch (err) {
       if (!ctrl.signal.aborted) {
@@ -325,6 +376,7 @@ class SkydiveEngine {
     } finally {
       this.running = false;
       this._abortController = null;
+      if (autoMinimize) this.restoreHost();
       setTimeout(() => {
         if (!this.running) this.sendOverlay({ type: "clear" });
       }, 2200);

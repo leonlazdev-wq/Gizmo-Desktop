@@ -126,6 +126,8 @@ export default function ChatView({
   messages,
   streamingText,
   streamingTools,
+  pendingToolApproval,
+  onApproveTool,
   busy,
   workspacePath,
   onPickWorkspace,
@@ -277,6 +279,34 @@ export default function ChatView({
             {(streamingTools || []).map((call) => (
               <ToolCallCard key={call.id} call={call} />
             ))}
+            {pendingToolApproval && (
+              <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[12px] font-semibold text-amber-200">
+                    Codex Approval · {pendingToolApproval.tool}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onApproveTool?.(false)}
+                      className="rounded-lg border border-white/[0.14] bg-black/40 px-3 py-1 text-[11.5px] text-zinc-200 hover:bg-white/[0.08]"
+                    >
+                      Deny
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onApproveTool?.(true)}
+                      className="rounded-lg accent-bg px-3 py-1 text-[11.5px] font-semibold text-zinc-950 hover:brightness-110"
+                    >
+                      Approve &amp; Run
+                    </button>
+                  </div>
+                </div>
+                <pre className="max-h-36 overflow-auto rounded-lg bg-black/40 p-2 font-mono text-[11px] text-amber-100/90 whitespace-pre-wrap break-all">
+                  {JSON.stringify(pendingToolApproval.params || {}, null, 2)}
+                </pre>
+              </div>
+            )}
             {streamingText && (
               <div
                 className="gizmo-prose text-zinc-200"

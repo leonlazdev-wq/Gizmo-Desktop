@@ -43,8 +43,11 @@ export default function Composer({
   onRefreshModels,
   effort,
   onChangeEffort,
+  approvalMode,
+  onChangeApprovalMode,
   activeSkillsCount,
   onOpenSkills,
+  onOpenSettings,
   wakeListening,
   audioLevel,
   onToggleWake,
@@ -178,6 +181,18 @@ export default function Composer({
                             {group.online ? "Online" : "Offline"}
                           </span>
                         </div>
+                        {group.needsModelId && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setModelOpen(false);
+                              onOpenSettings?.();
+                            }}
+                            className="w-full rounded-lg px-2.5 py-1.5 text-left text-[11.5px] text-amber-300/90 hover:bg-white/[0.05]"
+                          >
+                            + Add your Model ID in Settings → API Keys
+                          </button>
+                        )}
                         {(group.models || []).map((m) => {
                           const selected =
                             m.provider === activeProvider && m.id === activeModel;
@@ -238,6 +253,20 @@ export default function Composer({
                 );
               })}
             </div>
+
+            {/* Codex Approval Mode Selector (Code Mode) */}
+            {mode === "code" && onChangeApprovalMode && (
+              <select
+                value={approvalMode || "auto_edit"}
+                onChange={(e) => onChangeApprovalMode(e.target.value)}
+                title="Codex approval policy for file edits & shell commands"
+                className="rounded-lg border border-white/[0.08] bg-black/40 px-2 py-1.5 text-[11px] font-mono text-zinc-300 focus:border-white/[0.2] focus:outline-none"
+              >
+                <option value="suggest">Suggest</option>
+                <option value="auto_edit">Auto Edit</option>
+                <option value="full_auto">Full Auto</option>
+              </select>
+            )}
 
             {/* Active Skills Chip */}
             <button

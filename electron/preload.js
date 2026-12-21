@@ -19,9 +19,11 @@ contextBridge.exposeInMainWorld("gizmo", {
   discoverModels: (override) => ipcRenderer.invoke("models:discover", override),
   loginGizmo: (payload) => ipcRenderer.invoke("gizmo:login", payload),
   logoutGizmo: () => ipcRenderer.invoke("gizmo:logout"),
+  syncKeysToGizmoWeb: () => ipcRenderer.invoke("gizmo:syncKeys"),
 
   // Chat / Code / Work Agent
   sendChat: (payload) => ipcRenderer.invoke("chat:send", payload),
+  approveChatTool: (approved) => ipcRenderer.invoke("chat:approveTool", { approved }),
   abortChat: () => ipcRenderer.invoke("chat:abort"),
   onChatEvent: (fn) => subscribe("chat:event", fn),
 

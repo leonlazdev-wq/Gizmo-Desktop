@@ -7,6 +7,8 @@ import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
 const settingsStore = require("../electron/settings-store");
+const secretsStore = require("../electron/secrets-store");
+const providerClient = require("../electron/provider-client");
 const skillsStore = require("../electron/skills-store");
 const workspaceTools = require("../electron/workspace-tools");
 const { parseSkydiveAction, SkydiveEngine } = require("../electron/skydive/engine");
@@ -179,6 +181,77 @@ test("gizmo utility tools, file diffs/revert, goals, and artifacts work cleanly"
     );
     assert.equal(artRes.ok, true);
     assert.equal(events[1].type, "artifact");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("API keys are encrypted at rest, never stored in plaintext settings.json, and enforce explicit Model IDs except NVIDIA NIM", async () => {
+  const dir = makeTempDir();
+  try {
+    settingsStore.saveSettings(
+      {
+        nvidiaApiKey: "nvapi-super-secret-1234567890",
+        openaiApiKey: "sk-proj-secret-9876543210",
+        providerModels: { openai: ["gpt-5.4-custom"] },
+      },
+      dir,
+    );
+
+    // 1. Plaintext must NEVER appear in settings.json or secrets.enc
+    const rawSettings = fs.readFileSync(path.join(dir, "settings.json"), "utf8");
+    const rawVault = fs.readFileSync(path.join(dir, "secrets.enc"), "utf8");
+    assert.ok(!rawSettings.includes("nvapi-super-secret"));
+    assert.ok(!rawSettings.includes("sk-proj-secret"));
+    assert.ok(!rawVault.includes("nvapi-super-secret"));
+    assert.ok(!rawVault.includes("sk-proj-secret"));
+
+    // 2. Public settings expose masked hints only, never plaintext
+    const pub = settingsStore.loadPublicSettings(dir);
+    assert.equal(pub.nvidiaApiKey, undefined);
+    assert.equal(pub.secrets.nvidiaApiKey.configured, true);
+    assert.match(pub.secrets.nvidiaApiKey.masked, /^nvap••••7890$/);
+
+    // 3. Main-process settings decrypt cleanly
+    const full = settingsStore.loadSettings(dir);
+    assert.equal(full.nvidiaApiKey, "nvapi-super-secret-1234567890");
+    assert.equal(full.openaiApiKey, "sk-proj-secret-9876543210");
+
+    // 4. NVIDIA NIM has built-in free-tier catalog; OpenAI uses ONLY user-entered Model IDs
+    const discovered = await providerClient.discoverModels({
+      ...full,
+      gizmoServerUrl: "",
+      ollamaUrl: "",
+      llamaServerUrl: "",
+      lmStudioUrl: "",
+    });
+    const nimGroup = discovered.groups.find((g) => g.id === "nvidia");
+    assert.ok(nimGroup && nimGroup.models.length >= 6);
+    const oaiGroup = discovered.groups.find((g) => g.id === "openai");
+    assert.deepEqual(
+      oaiGroup.models.map((m) => m.id),
+      ["gpt-5.4-custom"],
+    );
+
+    // 5. Missing Model ID on OpenAI throws a clear error instead of guessing
+    await assert.rejects(
+      () =>
+        providerClient.chatCompletion({
+          settings: full,
+          provider: "openai",
+          model: "",
+          messages: [{ role: "user", content: "hi" }],
+        }),
+      /No Model ID selected/,
+    );
+
+    // 6. Enhanced Skydive actions parse cleanly
+    const sky = parseSkydiveAction(
+      '{"thought":"Write essay","caption":"Writing paragraph","action":"write_text","text":"Line 1\\nLine 2","press_enter":true,"to_x":700,"to_y":400}',
+    );
+    assert.equal(sky.action, "write_text");
+    assert.equal(sky.press_enter, true);
+    assert.equal(sky.to_x, 700);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

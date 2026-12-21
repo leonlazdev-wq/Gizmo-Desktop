@@ -168,6 +168,7 @@ async function runAgentTurn({
   history,
   userMessage,
   onEvent,
+  requestApproval,
   signal,
 }) {
   const skillsPrompt = buildActiveSkillsPrompt();
@@ -226,6 +227,36 @@ async function runAgentTurn({
       result: null,
     };
     toolCalls.push(entry);
+
+    // Codex-style Approval Mode gate in Code Mode:
+    // - suggest: ask before write_file, edit_file, run_command
+    // - auto_edit: auto-apply file edits, ask before run_command
+    // - full_auto: execute autonomously
+    const approvalMode = settings?.code?.approvalMode || "auto_edit";
+    const needsApproval =
+      mode === "code" &&
+      typeof requestApproval === "function" &&
+      ((approvalMode === "suggest" && ["write_file", "edit_file", "run_command"].includes(call.tool)) ||
+        (approvalMode === "auto_edit" && call.tool === "run_command"));
+
+    if (needsApproval) {
+      entry.status = "awaiting_approval";
+      onEvent?.({ type: "tool_approval_required", call: entry });
+      const approved = await requestApproval(entry);
+      if (!approved) {
+        entry.status = "error";
+        entry.result = { ok: false, error: "Denied by user" };
+        onEvent?.({ type: "tool_result", call: entry });
+        messages.push({ role: "assistant", content: reply });
+        messages.push({
+          role: "user",
+          content: `The user declined to approve ${call.tool}. Respect their decision and suggest an alternative or stop.`,
+        });
+        continue;
+      }
+      entry.status = "running";
+    }
+
     onEvent?.({ type: "tool_start", call: entry });
 
     let toolResult;

@@ -1,6 +1,12 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
+const {
+  SECRET_KEYS,
+  setSecret,
+  getAllSecretsDecrypted,
+  getSecretsStatus,
+} = require("./secrets-store");
 
 const DATA_DIR = path.join(os.homedir(), ".gizmo-desktop");
 const SETTINGS_PATH = path.join(DATA_DIR, "settings.json");
@@ -9,24 +15,34 @@ const SESSIONS_PATH = path.join(DATA_DIR, "sessions.json");
 const DEFAULT_SETTINGS = {
   // Connections
   gizmoServerUrl: "http://127.0.0.1:7861",
-  gizmoToken: "",
   gizmoUsername: "",
   ollamaUrl: "http://127.0.0.1:11434",
   llamaServerUrl: "http://127.0.0.1:8080",
   lmStudioUrl: "http://127.0.0.1:1234",
   customOpenAiUrl: "",
-  customOpenAiKey: "",
-  openaiApiKey: "",
-  anthropicApiKey: "",
-  geminiApiKey: "",
-  openrouterApiKey: "",
 
-  // Active selection
-  activeProvider: "gizmo", // gizmo | ollama | llama | lmstudio | openai | anthropic | gemini | openrouter | custom
+  // User-supplied Model IDs per API-key provider.
+  // Every API provider EXCEPT NVIDIA NIM Free Tier requires explicit user Model IDs.
+  providerModels: {
+    nvidia: [],
+    openai: [],
+    anthropic: [],
+    gemini: [],
+    openrouter: [],
+    custom: [],
+  },
+
+  // Active selection (strict routing target for Code, Work, Agent & Skydive)
+  activeProvider: "gizmo", // gizmo | ollama | llama | lmstudio | nvidia | openai | anthropic | gemini | openrouter | custom
   activeModel: "auto",
   effort: "medium", // low | medium | high | max
-  mode: "code", // code | work | agent | skydive
+  mode: "code", // code | work | agent | skydive | hub
   workspacePath: "",
+
+  // Codex-style code execution approval mode
+  code: {
+    approvalMode: "auto_edit", // suggest | auto_edit | full_auto
+  },
 
   // Skydive ("Hey Gizmo")
   skydive: {
@@ -34,12 +50,14 @@ const DEFAULT_SETTINGS = {
     continuousListening: false,
     executionMode: "act", // act | guide | dry_run
     approvalPolicy: "destructive", // destructive | every_click | auto
+    typingSpeed: "fast", // fast | human
+    autoMinimize: true,
     showOverlay: true,
     hotkey: "CommandOrControl+Shift+G",
     sttBackend: "webspeech", // webspeech | gizmo | whisper
     whisperUrl: "http://127.0.0.1:8178/inference",
-    maxSteps: 15,
-    visionModel: "", // optional override; uses activeModel if empty
+    maxSteps: 20,
+    visionModel: "", // optional override; uses exact activeProvider + activeModel if blank
   },
 
   // Agent Mode (browser)
@@ -82,28 +100,89 @@ function deepMerge(base, patch) {
   return out;
 }
 
-function loadSettings(baseDir = DATA_DIR) {
+function stripSecrets(obj) {
+  const clean = { ...obj };
+  for (const key of SECRET_KEYS) delete clean[key];
+  delete clean.secrets;
+  return clean;
+}
+
+function loadRawSettings(baseDir = DATA_DIR) {
   const filePath = path.join(baseDir, "settings.json");
+  let parsed = {};
+  let migrated = false;
   try {
     if (fs.existsSync(filePath)) {
-      const parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
-      return deepMerge(DEFAULT_SETTINGS, parsed);
+      parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) || {};
+      // Migrate any legacy plaintext keys out of settings.json into the encrypted vault
+      for (const key of SECRET_KEYS) {
+        if (typeof parsed[key] === "string" && parsed[key].trim()) {
+          setSecret(key, parsed[key].trim(), baseDir);
+          delete parsed[key];
+          migrated = true;
+        }
+      }
+      if (migrated) {
+        fs.writeFileSync(filePath, JSON.stringify(parsed, null, 2), {
+          encoding: "utf8",
+          mode: 0o600,
+        });
+      }
     }
   } catch {
-    // Fall back to defaults on corrupt file
+    parsed = {};
   }
-  return deepMerge(DEFAULT_SETTINGS, {});
+  return deepMerge(DEFAULT_SETTINGS, stripSecrets(parsed));
+}
+
+/** Internal main-process settings INCLUDING decrypted API keys from the encrypted vault. */
+function loadSettings(baseDir = DATA_DIR) {
+  const base = loadRawSettings(baseDir);
+  const secrets = getAllSecretsDecrypted(baseDir);
+  return { ...base, ...secrets, secrets: getSecretsStatus(baseDir) };
+}
+
+/** Renderer-safe settings with encrypted key status/masks ONLY (no plaintext keys). */
+function loadPublicSettings(baseDir = DATA_DIR) {
+  const base = loadRawSettings(baseDir);
+  return { ...base, secrets: getSecretsStatus(baseDir) };
 }
 
 function saveSettings(patch, baseDir = DATA_DIR) {
   ensureDir(baseDir);
+  const input = patch && typeof patch === "object" ? { ...patch } : {};
+
+  // Route any supplied secret keys exclusively into the encrypted vault
+  for (const key of SECRET_KEYS) {
+    if (Object.hasOwn(input, key)) {
+      const val = input[key];
+      if (val === null || val === "__CLEAR__") {
+        setSecret(key, "", baseDir);
+      } else if (typeof val === "string" && val.trim()) {
+        setSecret(key, val.trim(), baseDir);
+      }
+      delete input[key];
+    }
+  }
+
+  // Sanitize providerModels arrays
+  if (input.providerModels && typeof input.providerModels === "object") {
+    const cleanedModels = {};
+    for (const [prov, list] of Object.entries(input.providerModels)) {
+      if (Array.isArray(list)) {
+        cleanedModels[prov] = [...new Set(list.map((s) => String(s || "").trim()).filter(Boolean))];
+      }
+    }
+    input.providerModels = cleanedModels;
+  }
+
   const filePath = path.join(baseDir, "settings.json");
-  const merged = deepMerge(loadSettings(baseDir), patch);
+  const merged = deepMerge(loadRawSettings(baseDir), stripSecrets(input));
   fs.writeFileSync(filePath, JSON.stringify(merged, null, 2), {
     encoding: "utf8",
     mode: 0o600,
   });
-  return merged;
+  return loadSettings(baseDir);
 }
 
 function loadSessions(baseDir = DATA_DIR) {
@@ -133,6 +212,7 @@ module.exports = {
   SESSIONS_PATH,
   DEFAULT_SETTINGS,
   loadSettings,
+  loadPublicSettings,
   saveSettings,
   loadSessions,
   saveSessions,

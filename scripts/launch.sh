@@ -3,7 +3,8 @@ set -euo pipefail
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$APP_DIR"
 
-# Build renderer once if dist/ is missing
+# Ensure Electron binary is present and renderer is built
+node "$APP_DIR/scripts/ensure-electron.js"
 if [[ ! -f "$APP_DIR/dist/index.html" ]]; then
   npm run build:renderer
 fi

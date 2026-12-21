@@ -36,9 +36,20 @@ export default function SkydivePanel({
 }) {
   const [goal, setGoal] = useState("");
   const [execMode, setExecMode] = useState(settings?.skydive?.executionMode || "act");
+  const [typingSpeed, setTypingSpeed] = useState(settings?.skydive?.typingSpeed || "fast");
   const [caps, setCaps] = useState(null);
   const [previewUrl, setPreviewUrl] = useState("");
   const [capturing, setCapturing] = useState(false);
+
+  const activeRouteLabel = `${settings?.activeProvider || "gizmo"} · ${
+    settings?.skydive?.visionModel || settings?.activeModel || "auto"
+  }`;
+
+  const QUICK_PRESETS = [
+    "Open my browser, go to GitHub, and show my latest repos",
+    "Click the open document/editor and write a clear 3-paragraph summary",
+    "Point to where the settings button is on my current screen",
+  ];
 
   useEffect(() => {
     window.gizmo?.skydiveCapabilities().then(setCaps).catch(() => {});
@@ -66,7 +77,7 @@ export default function SkydivePanel({
   const handleSubmit = (e) => {
     e.preventDefault();
     if (!goal.trim()) return;
-    onStartSkydive(goal.trim(), execMode);
+    onStartSkydive(goal.trim(), execMode, typingSpeed);
   };
 
   return (
@@ -94,11 +105,16 @@ export default function SkydivePanel({
           </div>
 
           {caps && (
-            <div className="rounded-lg border border-white/[0.08] bg-white/[0.02] px-3 py-1.5 font-mono text-[11px] text-zinc-400">
-              {caps.sessionType} ·{" "}
-              <span className={caps.driverReady ? "text-emerald-400" : "text-amber-400"}>
-                {caps.driverReady ? "Driver Ready" : "Check Permissions"}
-              </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="rounded-lg border border-white/[0.08] bg-white/[0.03] px-3 py-1.5 font-mono text-[11px] text-zinc-300">
+                Model: <span className="accent-text">{activeRouteLabel}</span>
+              </div>
+              <div className="rounded-lg border border-white/[0.08] bg-white/[0.02] px-3 py-1.5 font-mono text-[11px] text-zinc-400">
+                {caps.sessionType} ·{" "}
+                <span className={caps.driverReady ? "text-emerald-400" : "text-amber-400"}>
+                  {caps.driverReady ? "Driver Ready" : "Check Permissions"}
+                </span>
+              </div>
             </div>
           )}
         </div>
@@ -235,6 +251,41 @@ export default function SkydivePanel({
               })}
             </div>
 
+            {/* Typing Speed + Auto-Minimize Strip */}
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-white/[0.02] px-3 py-2 text-[11.5px]">
+              <div className="flex items-center gap-1.5">
+                <span className="text-zinc-500 font-mono text-[10.5px]">Typing:</span>
+                {["fast", "human"].map((spd) => (
+                  <button
+                    key={spd}
+                    type="button"
+                    onClick={() => {
+                      setTypingSpeed(spd);
+                      onSaveSettings?.({ skydive: { typingSpeed: spd } });
+                    }}
+                    className={`rounded-md px-2 py-0.5 font-mono text-[11px] transition ${
+                      typingSpeed === spd
+                        ? "accent-soft border"
+                        : "text-zinc-400 hover:text-zinc-200"
+                    }`}
+                  >
+                    {spd === "fast" ? "Fast" : "Human"}
+                  </button>
+                ))}
+              </div>
+              <label className="flex items-center gap-1.5 text-zinc-400 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={settings?.skydive?.autoMinimize !== false}
+                  onChange={(e) =>
+                    onSaveSettings?.({ skydive: { autoMinimize: e.target.checked } })
+                  }
+                  className="h-3.5 w-3.5 accent-emerald-500"
+                />
+                <span>Step aside</span>
+              </label>
+            </div>
+
             {/* Text Command Form */}
             <form
               onSubmit={handleSubmit}
@@ -244,9 +295,21 @@ export default function SkydivePanel({
                 rows={3}
                 value={goal}
                 onChange={(e) => setGoal(e.target.value)}
-                placeholder='e.g. "Open Firefox, go to GitHub, and show me my latest notifications"'
+                placeholder='Tell Gizmo to click, write essays/emails, open apps, drag, or control your browser...'
                 className="w-full resize-none rounded-xl border border-white/[0.07] bg-black/30 p-3 text-[13px] text-zinc-100 placeholder:text-zinc-500 focus:border-white/[0.2] focus:outline-none"
               />
+              <div className="flex flex-wrap gap-1.5">
+                {QUICK_PRESETS.map((p, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => setGoal(p)}
+                    className="rounded-md border border-white/[0.07] bg-white/[0.02] px-2 py-1 text-[10.5px] text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-200 transition truncate max-w-full"
+                  >
+                    {p}
+                  </button>
+                ))}
+              </div>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-mono text-zinc-500">
                   {skydiveState?.running ? skydiveState.phase || "Running..." : "Ready"}

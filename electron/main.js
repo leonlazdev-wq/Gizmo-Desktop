@@ -14,12 +14,12 @@ const {
   nativeImage,
 } = require("electron");
 
-const { loadSettings, saveSettings, loadSessions, saveSessions } = require("./settings-store");
+const { loadSettings, loadPublicSettings, saveSettings, loadSessions, saveSessions } = require("./settings-store");
 const { listSkills, createOrUpdateSkill, toggleSkill, deleteCustomSkill } = require("./skills-store");
 const { listFiles, readFile, writeFile, revertFile, gitInfo, gitDiff, runCommand } = require("./workspace-tools");
 const { addMemory, deleteLocalMemory, searchMemory, GIZMO_WEB_TOOL_DEFINITIONS } = require("./gizmo-tools");
 const { dispatchDesktopTool } = require("./agent-loop");
-const { loginGizmo, discoverModels, cleanBaseUrl, gizmoHeaders } = require("./provider-client");
+const { loginGizmo, syncKeysToGizmoWeb, discoverModels, cleanBaseUrl, gizmoHeaders } = require("./provider-client");
 const { runAgentTurn } = require("./agent-loop");
 const { DesktopDriver } = require("./skydive/desktop-driver");
 const { SkydiveEngine } = require("./skydive/engine");
@@ -28,6 +28,7 @@ let mainWindow = null;
 let overlayWindow = null;
 let tray = null;
 let activeChatAbort = null;
+let pendingToolApproval = null;
 let skydiveEngine = null;
 let desktopDriver = null;
 
@@ -232,6 +233,26 @@ app.whenReady().then(() => {
     emitEvent: (evt) => {
       mainWindow?.webContents.send("skydive:event", evt);
     },
+    minimizeHost: () => {
+      try {
+        if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isMinimized()) {
+          mainWindow.minimize();
+        }
+      } catch {
+        // Ignore
+      }
+    },
+    restoreHost: () => {
+      try {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          if (mainWindow.isMinimized()) mainWindow.restore();
+          mainWindow.show();
+          mainWindow.focus();
+        }
+      } catch {
+        // Ignore
+      }
+    },
   });
 
   createMainWindow();
@@ -263,13 +284,13 @@ app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
 });
 
-// ── IPC: Settings & Sessions ─────────────────────────────────────────────────
+// ── IPC: Settings & Sessions (renderer ONLY receives masked secrets) ─────────
 
-ipcMain.handle("settings:get", () => loadSettings());
+ipcMain.handle("settings:get", () => loadPublicSettings());
 ipcMain.handle("settings:save", (_evt, patch) => {
   const updated = saveSettings(patch || {});
   if (patch?.skydive?.hotkey) registerHotkeys(updated);
-  return updated;
+  return loadPublicSettings();
 });
 ipcMain.handle("sessions:get", () => loadSessions());
 ipcMain.handle("sessions:save", (_evt, sessions) => saveSessions(sessions));
@@ -283,16 +304,22 @@ ipcMain.handle("models:discover", async (_evt, overrideSettings) => {
 
 ipcMain.handle("gizmo:login", async (_evt, { serverUrl, username, password }) => {
   const res = await loginGizmo(serverUrl, username, password);
-  const updated = saveSettings({
+  saveSettings({
     gizmoServerUrl: cleanBaseUrl(serverUrl),
     gizmoToken: res.token,
     gizmoUsername: res.username,
   });
-  return { ...res, settings: updated };
+  return { username: res.username, role: res.role, settings: loadPublicSettings() };
 });
 
 ipcMain.handle("gizmo:logout", () => {
-  return saveSettings({ gizmoToken: "", gizmoUsername: "" });
+  saveSettings({ gizmoToken: "__CLEAR__", gizmoUsername: "" });
+  return loadPublicSettings();
+});
+
+ipcMain.handle("gizmo:syncKeys", async () => {
+  const settings = loadSettings();
+  return syncKeysToGizmoWeb(settings);
 });
 
 // ── IPC: Chat / Code Mode / Work Mode Agent ──────────────────────────────────
@@ -300,6 +327,10 @@ ipcMain.handle("gizmo:logout", () => {
 ipcMain.handle("chat:send", async (evt, payload) => {
   if (activeChatAbort) {
     activeChatAbort.abort(new Error("Superseded"));
+  }
+  if (pendingToolApproval) {
+    pendingToolApproval.resolve(false);
+    pendingToolApproval = null;
   }
   const ctrl = new AbortController();
   activeChatAbort = ctrl;
@@ -316,6 +347,10 @@ ipcMain.handle("chat:send", async (evt, payload) => {
       history: payload.history || [],
       userMessage: payload.message || "",
       signal: ctrl.signal,
+      requestApproval: () =>
+        new Promise((resolve) => {
+          pendingToolApproval = { resolve };
+        }),
       onEvent: (event) => {
         evt.sender.send("chat:event", { requestId: payload.requestId, ...event });
       },
@@ -331,10 +366,24 @@ ipcMain.handle("chat:send", async (evt, payload) => {
     return { ok: false, error: message };
   } finally {
     if (activeChatAbort === ctrl) activeChatAbort = null;
+    pendingToolApproval = null;
   }
 });
 
+ipcMain.handle("chat:approveTool", (_evt, { approved }) => {
+  if (pendingToolApproval) {
+    const p = pendingToolApproval;
+    pendingToolApproval = null;
+    p.resolve(Boolean(approved));
+  }
+  return { ok: true };
+});
+
 ipcMain.handle("chat:abort", () => {
+  if (pendingToolApproval) {
+    pendingToolApproval.resolve(false);
+    pendingToolApproval = null;
+  }
   if (activeChatAbort) {
     activeChatAbort.abort(new Error("Stopped by user"));
     activeChatAbort = null;
@@ -527,9 +576,9 @@ ipcMain.handle("skydive:screenshot", async () => {
   }
 });
 
-ipcMain.handle("skydive:start", async (_evt, { goal, executionMode, provider, model }) => {
+ipcMain.handle("skydive:start", async (_evt, { goal, executionMode, provider, model, typingSpeed }) => {
   const settings = loadSettings();
-  skydiveEngine.run({ goal, settings, executionMode, provider, model });
+  skydiveEngine.run({ goal, settings, executionMode, provider, model, typingSpeed });
   return { ok: true };
 });
 

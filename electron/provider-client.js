@@ -1,9 +1,28 @@
 /**
- * Unified provider & model client for Gizmo Desktop.
- * Supports: Gizmo Server (with full local GPU & cloud routing), Ollama,
- * llama.cpp / llama-server, LM Studio, OpenAI, OpenRouter, Anthropic, Gemini,
- * and any custom OpenAI-compatible endpoint.
+ * Unified, strict-routing provider & model client for Gizmo Desktop.
+ *
+ * Routing guarantees:
+ * 1. Everything (Code Mode, Work Mode, Agent Mode, Skydive) routes strictly to
+ *    the exact `activeProvider` + `activeModel` selected by the user.
+ * 2. NVIDIA NIM Free Tier (`nvidia`) is the ONLY API-key provider with a
+ *    built-in curated catalog ready to pick immediately.
+ * 3. Every other API-key provider (`openai`, `anthropic`, `gemini`, `openrouter`,
+ *    `custom`) requires the user to explicitly enter their own Model ID(s) once
+ *    their encrypted API key is connected.
+ * 4. Local runtimes (`ollama`, `llama`, `lmstudio`) and `gizmo` server models
+ *    are discovered live from their running servers.
  */
+
+const NVIDIA_FREE_TIER_MODELS = [
+  { id: "meta/llama-3.3-70b-instruct", label: "Llama 3.3 70B Instruct (NIM Free)", vision: false },
+  { id: "nvidia/llama-3.1-nemotron-ultra-253b-v1", label: "Nemotron Ultra 253B (NIM Free)", vision: false },
+  { id: "qwen/qwen2.5-coder-32b-instruct", label: "Qwen 2.5 Coder 32B (NIM Free)", vision: false },
+  { id: "deepseek-ai/deepseek-r1", label: "DeepSeek R1 (NIM Free)", vision: false },
+  { id: "meta/llama-3.2-90b-vision-instruct", label: "Llama 3.2 90B Vision (Skydive Ready)", vision: true },
+  { id: "qwen/qwen2.5-vl-72b-instruct", label: "Qwen 2.5 VL 72B Vision (Skydive Ready)", vision: true },
+  { id: "google/gemma-3-27b-it", label: "Gemma 3 27B Vision (NIM Free)", vision: true },
+  { id: "mistralai/mistral-large-2-instruct", label: "Mistral Large 2 (NIM Free)", vision: false },
+];
 
 const EFFORT_PROFILES = {
   low: {
@@ -54,6 +73,12 @@ function gizmoHeaders(settings, extra = {}) {
   return headers;
 }
 
+function looksVisionCapable(id) {
+  return /gpt-4|gpt-5|o3|o4|claude-3|claude-sonnet-4|claude-opus-4|gemini|vision|vl|llava|gemma-3|gemma3|pixtral|minicpm|moondream/i.test(
+    String(id || ""),
+  );
+}
+
 async function loginGizmo(serverUrl, username, password) {
   const base = cleanBaseUrl(serverUrl);
   if (!base) throw new Error("Server URL is required");
@@ -74,7 +99,46 @@ async function loginGizmo(serverUrl, username, password) {
   };
 }
 
-async function probeJson(url, options = {}, timeoutMs = 3500) {
+async function syncKeysToGizmoWeb(settings) {
+  const base = cleanBaseUrl(settings.gizmoServerUrl);
+  if (!base || !settings.gizmoToken) {
+    throw new Error("Sign in to your Gizmo Server first before syncing keys.");
+  }
+  const apiKeys = {};
+  if (settings.nvidiaApiKey) apiKeys.nvidia = settings.nvidiaApiKey;
+  if (settings.openaiApiKey) apiKeys.openai = settings.openaiApiKey;
+  if (settings.anthropicApiKey) apiKeys.claude = settings.anthropicApiKey;
+  if (settings.geminiApiKey) apiKeys.gemini = settings.geminiApiKey;
+  if (settings.openrouterApiKey) apiKeys.openrouter = settings.openrouterApiKey;
+
+  if (Object.keys(apiKeys).length > 0) {
+    const resp = await fetch(`${base}/api/user/auth-settings`, {
+      method: "POST",
+      headers: gizmoHeaders(settings),
+      body: JSON.stringify({ apiKeys }),
+      signal: AbortSignal.timeout(10000),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.error || `Key sync failed (HTTP ${resp.status})`);
+  }
+
+  // Sync user-entered custom Model IDs too
+  const pm = settings.providerModels || {};
+  for (const [prov, ids] of Object.entries(pm)) {
+    const webProv = prov === "anthropic" ? "claude" : prov;
+    if (Array.isArray(ids) && ids.length) {
+      await fetch(`${base}/api/providers/custom-models`, {
+        method: "POST",
+        headers: gizmoHeaders(settings),
+        body: JSON.stringify({ provider: webProv, models: ids }),
+        signal: AbortSignal.timeout(6000),
+      }).catch(() => {});
+    }
+  }
+  return { ok: true, syncedProviders: Object.keys(apiKeys) };
+}
+
+async function probeJson(url, options = {}, timeoutMs = 3000) {
   try {
     const resp = await fetch(url, {
       ...options,
@@ -95,14 +159,16 @@ async function discoverModels(settings) {
     ollama: { online: false, detail: "" },
     llama: { online: false, detail: "" },
     lmstudio: { online: false, detail: "" },
+    nvidia: { online: Boolean(settings.nvidiaApiKey), detail: settings.nvidiaApiKey ? "Free Tier Ready" : "No key" },
   };
+  const customModels = settings.providerModels || {};
 
-  // 1. Gizmo Server
+  // 1. Gizmo Server (Home GPU + Server Providers)
   const gizmoBase = cleanBaseUrl(settings.gizmoServerUrl);
   if (gizmoBase) {
     const [modelsRes, provRes] = await Promise.all([
-      probeJson(`${gizmoBase}/api/models`, { headers: gizmoHeaders(settings) }, 4000),
-      probeJson(`${gizmoBase}/api/cli/providers`, { headers: gizmoHeaders(settings) }, 4000),
+      probeJson(`${gizmoBase}/api/models`, { headers: gizmoHeaders(settings) }, 3500),
+      probeJson(`${gizmoBase}/api/cli/providers`, { headers: gizmoHeaders(settings) }, 3500),
     ]);
     if (modelsRes.ok && modelsRes.data) {
       status.gizmo = { online: true, detail: gizmoBase };
@@ -112,20 +178,20 @@ async function discoverModels(settings) {
           ? modelsRes.data
           : [];
       const gizmoModels = [
-        { id: "auto", label: "Gizmo Auto (Best Available)", provider: "gizmo", vision: true },
+        { id: "auto", label: "Gizmo Server Auto", provider: "gizmo", vision: true },
         ...localList.slice(0, 30).map((m) => {
           const id = typeof m === "string" ? m : m.id || m.name || String(m);
           return {
             id: `local:${id}`,
             label: `${typeof m === "string" ? m : m.label || m.name || id} (Home GPU)`,
             provider: "gizmo",
-            vision: /vl|vision|llava|qwen2\.5-vl|gemma-3|pixtral|minicpm/i.test(id),
+            vision: looksVisionCapable(id),
           };
         }),
       ];
       if (provRes.ok && Array.isArray(provRes.data?.providers)) {
         for (const p of provRes.data.providers) {
-          for (const m of (p.models || []).slice(0, 15)) {
+          for (const m of (p.models || []).slice(0, 20)) {
             const id = typeof m === "string" ? m : m.id;
             const label = typeof m === "string" ? m : m.label || m.id;
             if (!id) continue;
@@ -133,7 +199,7 @@ async function discoverModels(settings) {
               id: `${p.id}:${id}`,
               label: `${label} (${p.label || p.id})`,
               provider: "gizmo",
-              vision: /gpt-4|gpt-5|claude|gemini|vision|vl|sonnet|opus|pro|flash/i.test(id),
+              vision: looksVisionCapable(id),
             });
           }
         }
@@ -144,19 +210,13 @@ async function discoverModels(settings) {
         online: false,
         detail: modelsRes.status === 401 ? "Sign in required" : "Offline",
       };
-      groups.push({
-        id: "gizmo",
-        label: "Gizmo Server",
-        online: false,
-        models: [{ id: "auto", label: "Gizmo Auto (Sign in / Start server)", provider: "gizmo", vision: true }],
-      });
     }
   }
 
   // 2. Local Ollama
   const ollamaBase = cleanBaseUrl(settings.ollamaUrl);
   if (ollamaBase) {
-    const res = await probeJson(`${ollamaBase}/api/tags`, {}, 2200);
+    const res = await probeJson(`${ollamaBase}/api/tags`, {}, 2000);
     if (res.ok && Array.isArray(res.data?.models)) {
       status.ollama = { online: true, detail: `${res.data.models.length} models` };
       groups.push({
@@ -167,7 +227,7 @@ async function discoverModels(settings) {
           id: m.name,
           label: m.name,
           provider: "ollama",
-          vision: /llava|vision|vl|gemma3|qwen2\.5vl|minicpm|moondream|llama3\.2-vision/i.test(m.name),
+          vision: looksVisionCapable(m.name),
         })),
       });
     }
@@ -176,7 +236,7 @@ async function discoverModels(settings) {
   // 3. Local llama-server (llama.cpp)
   const llamaBase = cleanBaseUrl(settings.llamaServerUrl);
   if (llamaBase) {
-    const res = await probeJson(`${llamaBase}/v1/models`, {}, 2200);
+    const res = await probeJson(`${llamaBase}/v1/models`, {}, 2000);
     if (res.ok && Array.isArray(res.data?.data)) {
       status.llama = { online: true, detail: `${res.data.data.length} loaded` };
       groups.push({
@@ -187,7 +247,7 @@ async function discoverModels(settings) {
           id: m.id,
           label: m.id.split(/[\\/]/).pop(),
           provider: "llama",
-          vision: /vl|vision|llava|gemma-3|minicpm/i.test(m.id),
+          vision: looksVisionCapable(m.id),
         })),
       });
     }
@@ -196,7 +256,7 @@ async function discoverModels(settings) {
   // 4. LM Studio
   const lmsBase = cleanBaseUrl(settings.lmStudioUrl);
   if (lmsBase) {
-    const res = await probeJson(`${lmsBase}/v1/models`, {}, 2200);
+    const res = await probeJson(`${lmsBase}/v1/models`, {}, 2000);
     if (res.ok && Array.isArray(res.data?.data)) {
       status.lmstudio = { online: true, detail: `${res.data.data.length} loaded` };
       groups.push({
@@ -207,57 +267,60 @@ async function discoverModels(settings) {
           id: m.id,
           label: m.id,
           provider: "lmstudio",
-          vision: /vl|vision|llava|gemma/i.test(m.id),
+          vision: looksVisionCapable(m.id),
         })),
       });
     }
   }
 
-  // 5. Direct Cloud API Keys (when configured)
-  if (settings.openaiApiKey) {
+  // 5. NVIDIA NIM Free Tier — ONLY API-key provider with curated pre-loaded models!
+  if (settings.nvidiaApiKey) {
+    const extraNim = (customModels.nvidia || []).map((id) => ({
+      id,
+      label: `${id} (Custom NIM)`,
+      provider: "nvidia",
+      vision: looksVisionCapable(id),
+    }));
+    const seen = new Set();
+    const nimModels = [
+      ...NVIDIA_FREE_TIER_MODELS.map((m) => ({ ...m, provider: "nvidia" })),
+      ...extraNim,
+    ].filter((m) => (seen.has(m.id) ? false : (seen.add(m.id), true)));
     groups.push({
-      id: "openai",
-      label: "OpenAI (Direct Key)",
+      id: "nvidia",
+      label: "NVIDIA NIM (Free Tier)",
       online: true,
-      models: [
-        { id: "gpt-4.1", label: "GPT-4.1", provider: "openai", vision: true },
-        { id: "gpt-4.1-mini", label: "GPT-4.1 Mini", provider: "openai", vision: true },
-        { id: "o4-mini", label: "o4-mini", provider: "openai", vision: true },
-      ],
+      models: nimModels,
     });
   }
-  if (settings.anthropicApiKey) {
+
+  // 6. All OTHER API-key providers — strictly use user-entered Model IDs ONLY!
+  const explicitProviders = [
+    { id: "openai", label: "OpenAI (Your Model IDs)", hasKey: Boolean(settings.openaiApiKey) },
+    { id: "anthropic", label: "Anthropic Claude (Your Model IDs)", hasKey: Boolean(settings.anthropicApiKey) },
+    { id: "gemini", label: "Google Gemini (Your Model IDs)", hasKey: Boolean(settings.geminiApiKey) },
+    { id: "openrouter", label: "OpenRouter (Your Model IDs)", hasKey: Boolean(settings.openrouterApiKey) },
+    {
+      id: "custom",
+      label: "Custom OpenAI Endpoint (Your Model IDs)",
+      hasKey: Boolean(cleanBaseUrl(settings.customOpenAiUrl)),
+    },
+  ];
+
+  for (const ep of explicitProviders) {
+    if (!ep.hasKey) continue;
+    const ids = Array.isArray(customModels[ep.id]) ? customModels[ep.id] : [];
     groups.push({
-      id: "anthropic",
-      label: "Anthropic (Direct Key)",
+      id: ep.id,
+      label: ep.label,
       online: true,
-      models: [
-        { id: "claude-sonnet-4-20250514", label: "Claude Sonnet 4", provider: "anthropic", vision: true },
-        { id: "claude-opus-4-20250514", label: "Claude Opus 4", provider: "anthropic", vision: true },
-      ],
-    });
-  }
-  if (settings.geminiApiKey) {
-    groups.push({
-      id: "gemini",
-      label: "Google Gemini (Direct Key)",
-      online: true,
-      models: [
-        { id: "gemini-2.5-pro", label: "Gemini 2.5 Pro", provider: "gemini", vision: true },
-        { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash", provider: "gemini", vision: true },
-      ],
-    });
-  }
-  if (settings.openrouterApiKey) {
-    groups.push({
-      id: "openrouter",
-      label: "OpenRouter (Direct Key)",
-      online: true,
-      models: [
-        { id: "anthropic/claude-sonnet-4", label: "Claude Sonnet 4 (OR)", provider: "openrouter", vision: true },
-        { id: "google/gemini-2.5-pro", label: "Gemini 2.5 Pro (OR)", provider: "openrouter", vision: true },
-        { id: "openai/gpt-4.1", label: "GPT-4.1 (OR)", provider: "openrouter", vision: true },
-      ],
+      needsModelId: ids.length === 0,
+      models: ids.map((id) => ({
+        id,
+        label: id,
+        provider: ep.id,
+        vision: looksVisionCapable(id),
+      })),
     });
   }
 
@@ -301,7 +364,7 @@ async function streamOpenAICompat({ url, apiKey, model, messages, effort, onToke
 
   if (!resp.ok) {
     const errText = await resp.text().catch(() => "");
-    throw new Error(`Model request failed (HTTP ${resp.status}): ${errText.slice(0, 260)}`);
+    throw new Error(`Model "${model}" failed (HTTP ${resp.status}): ${errText.slice(0, 260)}`);
   }
 
   const contentType = resp.headers.get("content-type") || "";
@@ -397,7 +460,7 @@ async function streamAnthropic({ apiKey, model, messages, effort, onToken, signa
   });
   if (!resp.ok) {
     const errText = await resp.text().catch(() => "");
-    throw new Error(`Anthropic HTTP ${resp.status}: ${errText.slice(0, 240)}`);
+    throw new Error(`Anthropic "${model}" HTTP ${resp.status}: ${errText.slice(0, 240)}`);
   }
   let full = "";
   const reader = resp.body.getReader();
@@ -462,7 +525,7 @@ async function streamGemini({ apiKey, model, messages, effort, onToken, signal }
   });
   if (!resp.ok) {
     const errText = await resp.text().catch(() => "");
-    throw new Error(`Gemini HTTP ${resp.status}: ${errText.slice(0, 240)}`);
+    throw new Error(`Gemini "${model}" HTTP ${resp.status}: ${errText.slice(0, 240)}`);
   }
   const data = await resp.json();
   const text = (data?.candidates?.[0]?.content?.parts || [])
@@ -472,12 +535,11 @@ async function streamGemini({ apiKey, model, messages, effort, onToken, signal }
   return text;
 }
 
-async function streamGizmoServer({ settings, model, messages, effort, onToken, signal, useWebChat = false }) {
+async function streamGizmoServer({ settings, model, messages, effort, onToken, signal }) {
   const base = cleanBaseUrl(settings.gizmoServerUrl);
   if (!base) throw new Error("Gizmo server URL is not configured");
   const profile = EFFORT_PROFILES[effort] || EFFORT_PROFILES.medium;
 
-  // Determine provider & model for Gizmo's /api/raw/chat
   let gizmoProvider = "local";
   let gizmoModel = "";
   if (model && model !== "auto" && model.includes(":")) {
@@ -488,59 +550,9 @@ async function streamGizmoServer({ settings, model, messages, effort, onToken, s
     gizmoModel = model;
   }
 
-  // In Work Mode with web chat enabled, we can stream directly through Gizmo's
-  // full /api/chat/stream (giving access to all Gizmo web tools), falling back
-  // to /api/raw/chat for structured Code/Skydive loops.
-  if (useWebChat && !messages.some((m) => m.imageDataUrl)) {
-    const lastUser = [...messages].reverse().find((m) => m.role === "user");
-    const resp = await fetch(`${base}/api/chat/stream`, {
-      method: "POST",
-      headers: gizmoHeaders(settings),
-      body: JSON.stringify({
-        message: lastUser?.content || "",
-        provider: gizmoProvider === "local" ? undefined : gizmoProvider,
-        model: gizmoModel || undefined,
-        effort,
-        max_tokens: profile.maxTokens,
-      }),
-      signal,
-    });
-    if (resp.ok) {
-      let full = "";
-      const reader = resp.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split(/\r?\n/);
-        buffer = lines.pop() || "";
-        for (const raw of lines) {
-          const line = raw.trim();
-          if (!line.startsWith("data:")) continue;
-          const payload = line.slice(5).trim();
-          if (!payload || payload === "[DONE]") continue;
-          try {
-            const json = JSON.parse(payload);
-            const tok = json.token ?? json.delta ?? json.content ?? "";
-            if (tok) {
-              full += tok;
-              if (onToken) onToken(tok);
-            }
-          } catch {
-            // Ignore
-          }
-        }
-      }
-      if (full) return full;
-    }
-  }
-
-  // Raw chat endpoint (ideal for Code Mode & Skydive agent loops)
   const resp = await fetch(`${base}/api/raw/chat`, {
     method: "POST",
-    headers: gizmoHeaders(settings, { "X-Gizmo-Client": "gizmo-cli" }),
+    headers: gizmoHeaders(settings, { "X-Gizmo-Client": "gizmo-desktop" }),
     body: JSON.stringify({
       provider: gizmoProvider,
       model: gizmoModel || undefined,
@@ -556,7 +568,7 @@ async function streamGizmoServer({ settings, model, messages, effort, onToken, s
   if (!resp.ok) {
     const errText = await resp.text().catch(() => "");
     throw new Error(
-      `Gizmo Server error (HTTP ${resp.status}): ${errText.slice(0, 260)}. Check server connection or switch to a local model in Settings.`,
+      `Gizmo Server error (HTTP ${resp.status}): ${errText.slice(0, 260)}. Check sign-in or select another provider/local model.`,
     );
   }
   const ct = resp.headers.get("content-type") || "";
@@ -609,22 +621,46 @@ async function chatCompletion({
   effort = "medium",
   onToken,
   signal,
-  useWebChat = false,
 }) {
-  const activeProvider = provider || settings.activeProvider || "gizmo";
-  const activeModel = model || settings.activeModel || "auto";
+  const activeProvider = String(provider || settings.activeProvider || "gizmo").trim().toLowerCase();
+  const activeModel = String(model || settings.activeModel || "").trim();
+
+  // Strict Model ID validation for every API-key provider except NVIDIA NIM Free Tier
+  if (
+    ["openai", "anthropic", "gemini", "openrouter", "custom"].includes(activeProvider) &&
+    (!activeModel || activeModel === "auto")
+  ) {
+    throw new Error(
+      `No Model ID selected for "${activeProvider}". Open Settings → API Keys & Models and enter the exact Model ID you want to use.`,
+    );
+  }
 
   switch (activeProvider) {
     case "gizmo":
       return streamGizmoServer({
         settings,
-        model: activeModel,
+        model: activeModel || "auto",
         messages,
         effort,
         onToken,
         signal,
-        useWebChat,
       });
+    case "nvidia": {
+      if (!settings.nvidiaApiKey) {
+        throw new Error("NVIDIA NIM API key is not configured. Add it in Settings → API Keys & Models.");
+      }
+      const nimModel =
+        activeModel && activeModel !== "auto" ? activeModel : NVIDIA_FREE_TIER_MODELS[0].id;
+      return streamOpenAICompat({
+        url: "https://integrate.api.nvidia.com/v1/chat/completions",
+        apiKey: settings.nvidiaApiKey,
+        model: nimModel,
+        messages,
+        effort,
+        onToken,
+        signal,
+      });
+    }
     case "ollama":
       return streamOpenAICompat({
         url: `${cleanBaseUrl(settings.ollamaUrl)}/v1/chat/completions`,
@@ -653,6 +689,7 @@ async function chatCompletion({
         signal,
       });
     case "openai":
+      if (!settings.openaiApiKey) throw new Error("OpenAI API key is not configured.");
       return streamOpenAICompat({
         url: "https://api.openai.com/v1/chat/completions",
         apiKey: settings.openaiApiKey,
@@ -663,6 +700,7 @@ async function chatCompletion({
         signal,
       });
     case "openrouter":
+      if (!settings.openrouterApiKey) throw new Error("OpenRouter API key is not configured.");
       return streamOpenAICompat({
         url: "https://openrouter.ai/api/v1/chat/completions",
         apiKey: settings.openrouterApiKey,
@@ -673,6 +711,9 @@ async function chatCompletion({
         signal,
       });
     case "custom":
+      if (!cleanBaseUrl(settings.customOpenAiUrl)) {
+        throw new Error("Custom OpenAI-compatible base URL is not configured.");
+      }
       return streamOpenAICompat({
         url: `${cleanBaseUrl(settings.customOpenAiUrl)}/v1/chat/completions`,
         apiKey: settings.customOpenAiKey,
@@ -683,6 +724,7 @@ async function chatCompletion({
         signal,
       });
     case "anthropic":
+      if (!settings.anthropicApiKey) throw new Error("Anthropic API key is not configured.");
       return streamAnthropic({
         apiKey: settings.anthropicApiKey,
         model: activeModel,
@@ -692,6 +734,7 @@ async function chatCompletion({
         signal,
       });
     case "gemini":
+      if (!settings.geminiApiKey) throw new Error("Google Gemini API key is not configured.");
       return streamGemini({
         apiKey: settings.geminiApiKey,
         model: activeModel,
@@ -706,10 +749,12 @@ async function chatCompletion({
 }
 
 module.exports = {
+  NVIDIA_FREE_TIER_MODELS,
   EFFORT_PROFILES,
   cleanBaseUrl,
   gizmoHeaders,
   loginGizmo,
+  syncKeysToGizmoWeb,
   discoverModels,
   chatCompletion,
 };
