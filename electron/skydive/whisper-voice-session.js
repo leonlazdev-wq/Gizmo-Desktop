@@ -84,19 +84,25 @@
       const generation = ++this.generation;
       this.state("starting");
       try {
-        await this.prepare();
-        if (!this.active || generation !== this.generation) return;
         if (!this.mediaDevices?.getUserMedia || !this.AudioContextType) {
           throw new Error("This build cannot access microphone audio. Type a command or install the current Gizmo Desktop version.");
         }
-        const stream = await this.mediaDevices.getUserMedia({ audio: {
+        const microphone = this.mediaDevices.getUserMedia({ audio: {
           channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true,
-        } });
+        } }).then((stream) => {
+          if (!this.active || generation !== this.generation) {
+            stream.getTracks().forEach((track) => track.stop());
+          } else {
+            this.stream = stream;
+          }
+          return stream;
+        });
+        await Promise.all([microphone, Promise.resolve().then(() => this.prepare())]);
         if (!this.active || generation !== this.generation) {
-          stream.getTracks().forEach((track) => track.stop());
+          if (this.stream) this._release();
           return;
         }
-        this.stream = stream;
+        const stream = this.stream;
         this.context = new this.AudioContextType({ latencyHint: "interactive" });
         await this.context.resume();
         this.source = this.context.createMediaStreamSource(stream);

@@ -86,6 +86,60 @@ test("microphone audio is downsampled and encoded as 16 kHz mono PCM WAV", () =>
   assert.equal(view.getUint32(40, true), 6);
 });
 
+test("microphone permission and Whisper startup begin together before listening", async () => {
+  let resolveMicrophone;
+  let resolvePrepare;
+  let microphoneRequested = false;
+  let stoppedTracks = 0;
+  const states = [];
+  class FakeAudioContext {
+    constructor() { this.sampleRate = 16000; }
+    async resume() {}
+    createMediaStreamSource() { return { connect() {} }; }
+    createScriptProcessor() { return { connect() {}, disconnect() {} }; }
+    async close() {}
+  }
+  const session = new WhisperVoiceSession({
+    prepare: () => new Promise((resolve) => { resolvePrepare = resolve; }),
+    onState: (state) => states.push(state),
+    mediaDevices: { getUserMedia: () => {
+      microphoneRequested = true;
+      return new Promise((resolve) => { resolveMicrophone = resolve; });
+    } },
+    AudioContextType: FakeAudioContext,
+  });
+  const starting = session.start();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(microphoneRequested, true);
+  assert.equal(states.at(-1).phase, "starting");
+  resolveMicrophone({ getTracks: () => [{ stop: () => stoppedTracks++ }] });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(states.some((state) => state.phase === "listening"), false);
+  resolvePrepare({ ok: true, gpu: true });
+  await starting;
+  assert.equal(states.at(-1).phase, "listening");
+  session.stop();
+  assert.equal(stoppedTracks, 1);
+});
+
+test("a microphone stream that arrives after speech startup fails is stopped", async () => {
+  let resolveMicrophone;
+  let stoppedTracks = 0;
+  const states = [];
+  class FakeAudioContext {}
+  const session = new WhisperVoiceSession({
+    prepare: async () => { throw new Error("Whisper failed to start"); },
+    onState: (state) => states.push(state),
+    mediaDevices: { getUserMedia: () => new Promise((resolve) => { resolveMicrophone = resolve; }) },
+    AudioContextType: FakeAudioContext,
+  });
+  await session.start();
+  assert.equal(states.at(-1).phase, "error");
+  resolveMicrophone({ getTracks: () => [{ stop: () => stoppedTracks++ }] });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(stoppedTracks, 1);
+});
+
 test("multilingual voice session streams interim text and finalizes on a natural pause", async () => {
   let audioCallback;
   let now = 0;
