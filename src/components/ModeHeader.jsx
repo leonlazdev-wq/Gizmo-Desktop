@@ -24,6 +24,7 @@ export default function ModeHeader({
   onModeChange,
   inspectorOpen,
   onToggleInspector,
+  onOpenPalette,
   goalPlan,
   workspacePath,
   reducedMotion,
@@ -104,6 +105,16 @@ export default function ModeHeader({
             {workspacePath.split(/[\\/]/).filter(Boolean).pop()}
           </span>
         )}
+
+        <button
+          type="button"
+          onClick={onOpenPalette}
+          title="Open Command Palette (Ctrl+K)"
+          className="hidden sm:flex items-center gap-1.5 rounded-lg border border-white/[0.07] bg-white/[0.02] px-2.5 py-1 text-[11px] font-mono text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-200 transition"
+        >
+          <span>Commands</span>
+          <kbd className="rounded bg-black/40 px-1 text-[10px] text-zinc-500">Ctrl+K</kbd>
+        </button>
 
         {showInspectorToggle && (
           <button

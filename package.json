@@ -15,6 +15,7 @@
     "dev": "concurrently -k -n vite,electron \"vite\" \"wait-on http://127.0.0.1:5179 && electron .\"",
     "build:renderer": "vite build",
     "start": "npm run build:renderer && electron .",
+    "install:shortcut": "bash scripts/install-shortcut.sh",
     "test": "node --test test/*.test.mjs",
     "dist:linux": "npm run build:renderer && electron-builder --linux AppImage tar.gz --x64 --publish never",
     "dist:win": "npm run build:renderer && electron-builder --win nsis zip --x64 --publish never",

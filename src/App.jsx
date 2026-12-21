@@ -11,6 +11,7 @@ import SkydivePanel from "./components/SkydivePanel";
 import GizmoHubPanel from "./components/GizmoHubPanel";
 import SkillsModal from "./components/SkillsModal";
 import SettingsModal from "./components/SettingsModal";
+import CommandPalette from "./components/CommandPalette";
 import { VoiceWakeController } from "./lib/wakeword";
 
 const MODE_ORDER = { code: 0, work: 1, agent: 2, skydive: 3, hub: 4 };
@@ -51,6 +52,7 @@ export default function App() {
   // Modals
   const [skillsOpen, setSkillsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
 
   // Voice "Hey Gizmo" & Skydive state
   const voiceRef = useRef(null);
@@ -298,7 +300,10 @@ export default function App() {
 
   useEffect(() => {
     const onKey = (e) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n") {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n") {
         e.preventDefault();
         handleNewSession();
       } else if ((e.ctrlKey || e.metaKey) && e.key === ",") {
@@ -460,6 +465,7 @@ export default function App() {
           onModeChange={switchMode}
           inspectorOpen={inspectorOpen}
           onToggleInspector={() => setInspectorOpen((v) => !v)}
+          onOpenPalette={() => setPaletteOpen(true)}
           goalPlan={goalPlan}
           workspacePath={settings.workspacePath}
           reducedMotion={reducedMotion}
@@ -579,6 +585,22 @@ export default function App() {
           </AnimatePresence>
         </main>
       </div>
+
+      {/* Command Palette (Ctrl+K, zero-lag) */}
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        actions={{
+          switchMode,
+          pickWorkspace: handlePickWorkspace,
+          newSession: handleNewSession,
+          toggleWake: () => toggleWake(false),
+          openSkills: () => setSkillsOpen(true),
+          openSettings: () => setSettingsOpen(true),
+          setSpeed: (speedMode) => updateSettings({ agent: { speedMode } }),
+          setEffort: (effort) => updateSettings({ effort }),
+        }}
+      />
 
       {/* Modals */}
       <AnimatePresence>

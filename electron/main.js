@@ -9,6 +9,9 @@ const {
   screen,
   desktopCapturer,
   shell,
+  Tray,
+  Menu,
+  nativeImage,
 } = require("electron");
 
 const { loadSettings, saveSettings, loadSessions, saveSessions } = require("./settings-store");
@@ -23,6 +26,7 @@ const { SkydiveEngine } = require("./skydive/engine");
 
 let mainWindow = null;
 let overlayWindow = null;
+let tray = null;
 let activeChatAbort = null;
 let skydiveEngine = null;
 let desktopDriver = null;
@@ -175,6 +179,47 @@ function createMainWindow() {
   registerHotkeys(settings);
 }
 
+function createTray() {
+  if (tray) return tray;
+  try {
+    const icon = nativeImage.createFromPath(path.join(__dirname, "..", "assets", "icon.png"));
+    tray = new Tray(icon.resize({ width: 20, height: 20 }));
+    tray.setToolTip('Gizmo Desktop — Press Ctrl+Shift+G for "Hey Gizmo"');
+    const showAndMode = (mode) => {
+      if (!mainWindow || mainWindow.isDestroyed()) createMainWindow();
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+      if (mode) {
+        const updated = saveSettings({ mode });
+        mainWindow.webContents.send("gizmo:deeplink", { mode, settings: updated });
+      }
+    };
+    const menu = Menu.buildFromTemplate([
+      { label: "Open Gizmo Desktop", click: () => showAndMode(null) },
+      {
+        label: 'Wake "Hey Gizmo" Skydive',
+        click: () => {
+          showAndMode("skydive");
+          mainWindow?.webContents.send("skydive:wake", { source: "tray" });
+        },
+      },
+      { type: "separator" },
+      { label: "Code Mode", click: () => showAndMode("code") },
+      { label: "Work Mode", click: () => showAndMode("work") },
+      { label: "Agent Mode", click: () => showAndMode("agent") },
+      { label: "Gizmo Hub", click: () => showAndMode("hub") },
+      { type: "separator" },
+      { label: "Quit Gizmo Desktop", click: () => app.quit() },
+    ]);
+    tray.setContextMenu(menu);
+    tray.on("click", () => showAndMode(null));
+  } catch {
+    // Tray is optional on minimal Linux window managers
+  }
+  return tray;
+}
+
 app.whenReady().then(() => {
   desktopDriver = new DesktopDriver({
     electronScreen: screen,
@@ -190,6 +235,7 @@ app.whenReady().then(() => {
   });
 
   createMainWindow();
+  createTray();
 
   const deepLinkArg = process.argv.find((a) => typeof a === "string" && a.startsWith("gizmo://"));
   if (deepLinkArg) handleDeepLink(deepLinkArg);
