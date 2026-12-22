@@ -229,6 +229,8 @@ class Desktop:
         self.count = 0
         self.waiting = None
         self.stopping = False
+        self.idle_available = True
+        self.kde_wayland = "KDE" in os.environ.get("XDG_CURRENT_DESKTOP", "").upper()
 
     def call(self, interface, method, args, fds=False):
         if fds:
@@ -490,8 +492,14 @@ class Desktop:
         return reply.unpack()[0] / 1000
 
     def poll(self):
-        idle = self.idle()
-        self.activity.update(time.monotonic(), idle)
+        # Mutter exposes its idle monitor on GNOME. Plasma Wayland does not
+        # implement ScreenSaver.GetSessionIdleTime; a missing idle API must not
+        # tear down the approved screen and input stream after the first frame.
+        if not self.kde_wayland and self.idle_available:
+            try:
+                self.activity.update(time.monotonic(), self.idle())
+            except GLib.Error:
+                self.idle_available = False
         return True
 
     def closed(self):
@@ -581,6 +589,18 @@ class Desktop:
         if self.stopping:
             return
         target = (message["x"], message["y"])
+        # KWin's portal sends the screen frames but doesn't attach PipeWire
+        # cursor metadata. The synchronous portal input call still positions
+        # the pointer, so wait on that acknowledgement instead of requiring a
+        # cursor sample that Plasma never supplies.
+        if self.kde_wayland:
+            if not self.inside(target):
+                fail("Paused. That position is outside the shared screen.")
+                return
+            self.move(target)
+            self.pending_move = None
+            done()
+            return
         # A stationary pointer may produce no new frame. A no-op needs no
         # motion or new timestamp. A click still checks the original reading.
         if self.pending_move is None and self.confirmed(target):
@@ -616,7 +636,16 @@ class Desktop:
 
     def click(self, message):
         target = (message["x"], message["y"])
-        if self.pending_move is not None or not self.confirmed(target):
+        positioned = self.target == target and self.inside(target)
+        if self.kde_wayland:
+            confirmed = not self.stopping and self.pending_move is None and positioned
+            if confirmed:
+                # Reassert the absolute position immediately before button
+                # events because Plasma doesn't report the injected cursor.
+                self.move(target)
+        else:
+            confirmed = self.pending_move is None and self.confirmed(target)
+        if not confirmed:
             raise RuntimeError("Paused. The pointer moved off target.")
         button = BUTTONS[message["button"]]
         for _ in range(message["count"]):
@@ -625,7 +654,14 @@ class Desktop:
 
     def button(self, message):
         target = (message["x"], message["y"])
-        if self.pending_move is not None or not self.confirmed(target):
+        positioned = self.target == target and self.inside(target)
+        if self.kde_wayland:
+            confirmed = not self.stopping and self.pending_move is None and positioned
+            if confirmed:
+                self.move(target)
+        else:
+            confirmed = self.pending_move is None and self.confirmed(target)
+        if not confirmed:
             raise RuntimeError("Paused. The pointer moved off target.")
         button = BUTTONS[message["button"]]
         self.notify("NotifyPointerButton", "(oa{sv}iu)", button, 1 if message["down"] else 0)

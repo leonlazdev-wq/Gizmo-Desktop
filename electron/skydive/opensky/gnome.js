@@ -107,6 +107,7 @@ class Portal {
     // Replaced by the app so a later launch can skip the GNOME dialog.
     this.token = token || { load: () => null, save: () => {}, clear: () => {} };
     this.skipRestore = false;
+    this.lastError = null;
     // Called if sharing ends without Opensky asking for it.
     this.ended = () => {};
   }
@@ -165,6 +166,7 @@ class Portal {
       if (!current()) return;
       // The reason usually arrives together with the disconnect.
       message = failure ||= message;
+      this.lastError = message;
       this.close(message);
       this.ended(message);
     };
@@ -175,13 +177,15 @@ class Portal {
     child.on("error", () =>
       ended("Install python3 to control GNOME on Wayland."),
     );
-    child.on("close", () =>
-      ended(
-        /No module named|Namespace .* not available|no element/.test(problem)
-          ? "Install python3-gi, gir1.2-gst-plugins-base-1.0 and gstreamer1.0-pipewire."
-          : ENDED,
-      ),
-    );
+    child.on("close", () => {
+      let message = ENDED;
+      if (/No module named|Namespace .* not available|no element/.test(problem)) {
+        message = "Install python3-gi, gir1.2-gst-plugins-base-1.0 and gstreamer1.0-pipewire.";
+      } else if (/Traceback \(most recent call last\)|GDBus\.Error/.test(problem)) {
+        message = `Screen-sharing helper failed: ${problem.trim().slice(-800)}`;
+      }
+      ended(message);
+    });
     child.stdout.on("data", (chunk) => {
       // Frames are several megabytes. Join them once, when they are complete.
       chunks.push(chunk);

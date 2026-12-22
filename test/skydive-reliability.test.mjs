@@ -112,11 +112,19 @@ test("desktop vision and clicks share portal monitor geometry and HUD clicks pas
   };
   const driver = new DesktopDriver({ nativeImage, setHudPointerPassthrough: (ignore) => events.push(`passthrough:${ignore}`) });
   const clicks = [];
+  const portalEvents = [];
   driver.platform = "linux";
   driver._linuxDriver = {
     gnome: true,
-    monitor: async () => ({ positioned: true, x: -1280, y: 120, width: 1280, height: 720 }),
-    screenshot: async () => ({ width: 2560, height: 1440, format: "BGRA", image: Buffer.alloc(2560 * 1440 * 4) }),
+    open: async () => portalEvents.push("open"),
+    monitor: async () => {
+      portalEvents.push("monitor");
+      return { positioned: true, x: -1280, y: 120, width: 1280, height: 720 };
+    },
+    screenshot: async () => {
+      portalEvents.push("screenshot");
+      return { width: 2560, height: 1440, format: "BGRA", image: Buffer.alloc(2560 * 1440 * 4) };
+    },
     move: async (point) => clicks.push(["move", point]),
     click: async (point) => clicks.push(["click", point]),
   };
@@ -127,6 +135,7 @@ test("desktop vision and clicks share portal monitor geometry and HUD clicks pas
   assert.equal(point.x, -640);
   assert.equal(point.y, 480);
   assert.deepEqual(events, ["passthrough:true", "passthrough:false"]);
+  assert.deepEqual(portalEvents, ["open", "monitor", "screenshot", "open"]);
   assert.deepEqual(clicks.map((entry) => entry[0]), ["move", "click"]);
 });
 

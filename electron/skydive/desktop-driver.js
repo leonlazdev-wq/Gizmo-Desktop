@@ -130,10 +130,17 @@ class DesktopDriver {
     return convert(xNorm, yNorm);
   }
 
+  async _ensurePortal() {
+    if (this.platform === "linux" && this._linuxDriver?.gnome && typeof this._linuxDriver.open === "function") {
+      await this._linuxDriver.open();
+    }
+  }
+
   async captureScreen(signal) {
     // On Wayland, use the same portal stream for vision and input. This keeps
     // model coordinates aligned with the monitor that received user approval.
     if (this.platform === "linux" && this._linuxDriver?.gnome) {
+      await this._ensurePortal();
       const monitor = await this._linuxDriver.monitor();
       const frame = await this._linuxDriver.screenshot(undefined, signal);
       const x = monitor.positioned === false ? 0 : monitor.x;
@@ -226,6 +233,7 @@ class DesktopDriver {
   }
 
   async move(xNorm, yNorm, signal) {
+    await this._ensurePortal();
     const pt = this.normToPx(xNorm, yNorm);
     if (this._linuxDriver) {
       await this._linuxDriver.move(pt, signal);
@@ -238,6 +246,7 @@ class DesktopDriver {
   }
 
   async click(xNorm, yNorm, button = "left", count = 1, signal) {
+    await this._ensurePortal();
     const pt = this.normToPx(xNorm, yNorm);
     await this._withHudPointerPassthrough(async () => {
       if (this._linuxDriver) {
@@ -257,6 +266,12 @@ class DesktopDriver {
     if (typeof this.setHudPointerPassthrough !== "function") return action();
     this.setHudPointerPassthrough(true);
     try {
+      // KWin applies a transparent Electron window's input region on the next
+      // compositor frame. Portal-injected clicks sent immediately can still
+      // land on the HUD during that transition.
+      if (this.platform === "linux" && process.env.WAYLAND_DISPLAY && this._linuxDriver?.gnome) {
+        await sleep(100);
+      }
       return await action();
     } finally {
       this.setHudPointerPassthrough(false);
@@ -305,6 +320,7 @@ class DesktopDriver {
   }
 
   async scroll(dy = -350, signal, at = null) {
+    await this._ensurePortal();
     if (at && Number.isFinite(at.x) && Number.isFinite(at.y)) {
       await this.move(at.x, at.y, signal);
     }
@@ -344,6 +360,7 @@ class DesktopDriver {
    * or HUMAN (natural per-character cadence + punctuation pauses) speed mode.
    */
   async type(text, signal, { speedMode = "fast", pressEnter = false } = {}) {
+    await this._ensurePortal();
     const normalized = String(text || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
     if (!normalized) return { typed: 0 };
 
@@ -381,6 +398,7 @@ class DesktopDriver {
   }
 
   async press(shortcut, signal) {
+    await this._ensurePortal();
     const combo = String(shortcut || "").trim();
     if (!combo) return { pressed: "" };
     if (this._linuxDriver) {
