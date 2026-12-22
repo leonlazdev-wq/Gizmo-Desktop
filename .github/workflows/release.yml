@@ -45,8 +45,8 @@ jobs:
         with:
           name: ${{ matrix.artifact }}
           path: |
-            dist/*.AppImage
-            dist/*.tar.gz
-            dist/*.exe
-            dist/*.zip
+            release/*.AppImage
+            release/*.tar.gz
+            release/*.exe
+            release/*.zip
           if-no-files-found: ignore

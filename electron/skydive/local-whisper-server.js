@@ -121,6 +121,9 @@ class LocalWhisperServer {
     const form = new FormData();
     form.append("file", new Blob([audio], { type: "audio/wav" }), "skydive.wav");
     form.append("language", "auto");
+    // Keep the words in the language spoken. Whisper's API has a separate
+    // translation switch, and this UI is a command dictation surface.
+    form.append("translate", "false");
     form.append("response_format", "json");
     form.append("temperature", "0");
     form.append("temperature_inc", "0");

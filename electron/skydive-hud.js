@@ -20,6 +20,7 @@ const replyList = document.getElementById("reply-list");
 const replyHint = document.getElementById("reply-hint");
 
 let executionMode = "act";
+let modeManuallySelected = false;
 let micEnabled = false;
 let isWorking = false;
 let voiceSession = null;
@@ -66,13 +67,21 @@ async function submitGoal(rawText) {
   if (!cleaned) return;
   if (/^(?:(?:please|can you|could you|would you)\s+)?(?:watch|monitor)(?: the)? screen\b.*$|^(?:bevaka|övervaka) (?:min )?skärmen?\b.*$|^håll koll på skärmen\b.*$/i.test(cleaned)) {
     setStatus("Starting screen reply watch…", "working");
-    const result = await window.skydiveHud?.watchReplies(true);
-    if (result?.ok === false) setStatus(result.error || "Could not start screen reply watch.", "error");
+    try {
+      const result = await window.skydiveHud?.watchReplies(true);
+      if (result?.ok === false) setStatus(result.error || "Could not start screen reply watch.", "error");
+    } catch (error) {
+      setStatus(error?.message || "Could not start screen reply watch.", "error");
+    }
     return;
   }
   if (/^(?:please\s+)?(?:stop|turn off|disable) watching(?: the)? screen$|^sluta (?:bevaka|övervaka) skärmen$|^sluta hålla koll på skärmen$/i.test(cleaned)) {
-    await window.skydiveHud?.watchReplies(false);
-    setStatus("Screen reply watch stopped", micEnabled ? "listening" : "muted");
+    try {
+      await window.skydiveHud?.watchReplies(false);
+      setStatus("Screen reply watch stopped", micEnabled ? "listening" : "muted");
+    } catch (error) {
+      setStatus(error?.message || "Could not stop screen reply watch.", "error");
+    }
     return;
   }
   const replyAction = parseReplyAction(cleaned);
@@ -90,6 +99,8 @@ async function submitGoal(rawText) {
     setStatus("A task is running. Stop it before starting another.", "working");
     return;
   }
+  executionMode = window.GizmoSkydiveMode.resolveSkydiveMode(cleaned, executionMode, modeManuallySelected);
+  modeButtons.forEach((button) => button.classList.toggle("active", button.dataset.mode === executionMode));
   cmdInput.value = "";
   isWorking = true;
   updateOrbState();
@@ -153,8 +164,12 @@ function showReplySuggestions(event) {
 
 async function toggleReplyWatch(enabled = !replyWatchActive) {
   setStatus(enabled ? "Starting screen reply watch…" : "Stopping screen reply watch…", "working");
-  const result = await window.skydiveHud?.watchReplies(enabled);
-  if (result?.ok === false) setStatus(result.error || "Could not update screen reply watch.", "error");
+  try {
+    const result = await window.skydiveHud?.watchReplies(enabled);
+    if (result?.ok === false) setStatus(result.error || "Could not update screen reply watch.", "error");
+  } catch (error) {
+    setStatus(error?.message || "Could not update screen reply watch.", "error");
+  }
 }
 
 function startSpeechRecognition() {
@@ -236,6 +251,7 @@ btnWatch.addEventListener("click", () => toggleReplyWatch());
 modeButtons.forEach((btn) => {
   btn.addEventListener("click", () => {
     executionMode = btn.dataset.mode || "act";
+    modeManuallySelected = true;
     modeButtons.forEach((b) => b.classList.toggle("active", b === btn));
     setStatus(`Mode: ${executionMode.toUpperCase()} — ready`, micEnabled ? "listening" : "muted");
   });
@@ -344,6 +360,7 @@ if (window.skydiveHud) {
   window.skydiveHud.onHudState((state) => {
     if (state?.mode) {
       executionMode = state.mode;
+      modeManuallySelected = false;
       modeButtons.forEach((b) => b.classList.toggle("active", b.dataset.mode === executionMode));
     }
     if (state?.startListening === true) startSpeechRecognition();
@@ -357,3 +374,4 @@ if (window.skydiveHud) {
 window.addEventListener("beforeunload", stopSpeechRecognition);
 updateOrbState();
 setStatus("Ready — type a command or start the microphone", "muted");
+document.documentElement.dataset.skydiveHudReady = "true";

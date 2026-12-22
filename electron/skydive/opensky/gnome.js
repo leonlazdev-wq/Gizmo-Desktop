@@ -95,7 +95,7 @@ function portalSource(sources, displays, selected) {
 }
 
 class Portal {
-  constructor({ spawn = start, silent = SILENT } = {}) {
+  constructor({ spawn = start, silent = SILENT, token } = {}) {
     this.spawn = spawn;
     this.silent = silent;
     this.requests = new Map();
@@ -105,7 +105,7 @@ class Portal {
     // must not start sharing again.
     this.allowed = false;
     // Replaced by the app so a later launch can skip the GNOME dialog.
-    this.token = { load: () => null, save: () => {}, clear: () => {} };
+    this.token = token || { load: () => null, save: () => {}, clear: () => {} };
     this.skipRestore = false;
     // Called if sharing ends without Opensky asking for it.
     this.ended = () => {};
@@ -357,6 +357,10 @@ function gnome(options) {
         button: button === "right" ? "right" : "left",
         count,
       }),
+    down: ({ x, y }, button = "left") =>
+      portal.call("button", { x, y, button: button === "right" ? "right" : "left", down: true }),
+    up: ({ x, y }, button = "left") =>
+      portal.call("button", { x, y, button: button === "right" ? "right" : "left", down: false }),
     async scroll(dy) {
       if (!dy) return;
       const steps = Math.sign(dy) * Math.max(1, Math.round(Math.abs(dy) / 100));

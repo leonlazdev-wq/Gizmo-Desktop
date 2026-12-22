@@ -12,6 +12,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { spawn, execFile } = require("node:child_process");
+const { screenCoordinates, portalFrameDataUrl } = require("./screen-coordinates");
 
 function isKdeDesktop(env = process.env) {
   return String(env.XDG_CURRENT_DESKTOP || "").toUpperCase().includes("KDE");
@@ -46,13 +47,17 @@ function sleep(ms, signal) {
 }
 
 class DesktopDriver {
-  constructor({ electronScreen, desktopCapturer, shell } = {}) {
+  constructor({ electronScreen, desktopCapturer, nativeImage, shell, linuxOptions, setHudPointerPassthrough } = {}) {
     this.electronScreen = electronScreen || null;
     this.desktopCapturer = desktopCapturer || null;
+    this.nativeImage = nativeImage || null;
     this.shell = shell || null;
+    this.linuxOptions = linuxOptions || {};
+    this.setHudPointerPassthrough = setHudPointerPassthrough || null;
     this.platform = process.platform;
     this._linuxDriver = null;
     this._nativeDriver = null;
+    this._coordinateSpace = null;
     this._initPlatformDriver();
   }
 
@@ -60,7 +65,7 @@ class DesktopDriver {
     if (this.platform === "linux") {
       try {
         const { linux } = require("./opensky/linux");
-        this._linuxDriver = linux();
+        this._linuxDriver = linux(process.env, undefined, this.linuxOptions);
       } catch (err) {
         this._driverError = err.message;
       }
@@ -108,14 +113,40 @@ class DesktopDriver {
     return { width: 1920, height: 1080, scaleFactor: 1 };
   }
 
+  getDisplayBounds() {
+    if (this.electronScreen) {
+      try {
+        const bounds = this.electronScreen.getPrimaryDisplay().bounds;
+        if (bounds && bounds.width > 0 && bounds.height > 0) return bounds;
+      } catch {
+        // Fallback below
+      }
+    }
+    return { x: 0, y: 0, ...this.getDisplaySize() };
+  }
+
   normToPx(xNorm, yNorm) {
-    const { width, height } = this.getDisplaySize();
-    const x = Math.round(Math.max(0, Math.min(1000, Number(xNorm) || 0)) * (width / 1000));
-    const y = Math.round(Math.max(0, Math.min(1000, Number(yNorm) || 0)) * (height / 1000));
-    return { x, y, width, height };
+    const convert = this._coordinateSpace || screenCoordinates(this.getDisplayBounds());
+    return convert(xNorm, yNorm);
   }
 
   async captureScreen(signal) {
+    // On Wayland, use the same portal stream for vision and input. This keeps
+    // model coordinates aligned with the monitor that received user approval.
+    if (this.platform === "linux" && this._linuxDriver?.gnome) {
+      const monitor = await this._linuxDriver.monitor();
+      const frame = await this._linuxDriver.screenshot(undefined, signal);
+      const x = monitor.positioned === false ? 0 : monitor.x;
+      const y = monitor.positioned === false ? 0 : monitor.y;
+      this._coordinateSpace = screenCoordinates({ x, y, width: monitor.width, height: monitor.height });
+      return {
+        dataUrl: portalFrameDataUrl(frame, this.nativeImage),
+        width: frame.width,
+        height: frame.height,
+        source: "opensky_linux_portal",
+      };
+    }
+
     // On KDE Plasma Wayland, Spectacle captures the full desktop silently with zero portal prompt
     if (this.platform === "linux" && isKdeDesktop()) {
       const tmpFile = path.join(
@@ -208,58 +239,68 @@ class DesktopDriver {
 
   async click(xNorm, yNorm, button = "left", count = 1, signal) {
     const pt = this.normToPx(xNorm, yNorm);
-    if (this._linuxDriver) {
-      await this._linuxDriver.move(pt, signal);
-      await this._linuxDriver.click(pt, button, count, signal);
-    } else if (this._nativeDriver) {
-      this._nativeDriver.move(pt);
-      this._nativeDriver.click(pt, button, count);
-    } else {
-      throw new Error(this._driverError || "Desktop driver unavailable on this platform");
-    }
+    await this._withHudPointerPassthrough(async () => {
+      if (this._linuxDriver) {
+        await this._linuxDriver.move(pt, signal);
+        await this._linuxDriver.click(pt, button, count, signal);
+      } else if (this._nativeDriver) {
+        this._nativeDriver.move(pt);
+        this._nativeDriver.click(pt, button, count);
+      } else {
+        throw new Error(this._driverError || "Desktop driver unavailable on this platform");
+      }
+    });
     return pt;
+  }
+
+  async _withHudPointerPassthrough(action) {
+    if (typeof this.setHudPointerPassthrough !== "function") return action();
+    this.setHudPointerPassthrough(true);
+    try {
+      return await action();
+    } finally {
+      this.setHudPointerPassthrough(false);
+    }
   }
 
   async drag(fromX, fromY, toX, toY, signal) {
     const p1 = this.normToPx(fromX, fromY);
     const p2 = this.normToPx(toX, toY);
-    if (this.platform === "linux" && !process.env.WAYLAND_DISPLAY) {
-      await new Promise((resolve, reject) => {
-        execFile(
-          "xdotool",
-          [
-            "mousemove",
-            "--sync",
-            String(p1.x),
-            String(p1.y),
-            "mousedown",
-            "1",
-            "mousemove",
-            "--sync",
-            String(p2.x),
-            String(p2.y),
-            "mouseup",
-            "1",
-          ],
-          { timeout: 6000, signal },
-          (err) => (err ? reject(err) : resolve()),
-        );
-      });
+    if (this.platform === "linux" && !process.env.WAYLAND_DISPLAY && !this._linuxDriver?.gnome) {
+      await this._withHudPointerPassthrough(() => new Promise((resolve, reject) => {
+        execFile("xdotool", ["mousemove", "--sync", String(p1.x), String(p1.y), "mousedown", "1",
+          "mousemove", "--sync", String(p2.x), String(p2.y), "mouseup", "1"],
+        { timeout: 6000, signal }, (err) => (err ? reject(err) : resolve()));
+      }));
       return { from: p1, to: p2 };
     }
-    // Generic stepped move fallback
-    await this.move(fromX, fromY, signal);
-    if (this._nativeDriver?.down && this._nativeDriver?.up) {
-      this._nativeDriver.down(p1, "left");
-      await sleep(80, signal);
-      await this.move(toX, toY, signal);
-      await sleep(60, signal);
-      this._nativeDriver.up(p2, "left");
-    } else {
-      await this.click(fromX, fromY, "left", 1, signal);
-      await sleep(100, signal);
-      await this.move(toX, toY, signal);
-    }
+    // Keep the HUD click-through for the entire gesture so it cannot absorb
+    // a drag that crosses its visible rectangle.
+    await this._withHudPointerPassthrough(async () => {
+      await this.move(fromX, fromY, signal);
+      const down = this._linuxDriver?.down || this._nativeDriver?.down;
+      const up = this._linuxDriver?.up || this._nativeDriver?.up;
+      if (down && up) {
+        if (this._linuxDriver?.down) await this._linuxDriver.down(p1, "left", signal);
+        else down.call(this._nativeDriver, p1, "left");
+        try {
+          await sleep(80, signal);
+          await this.move(toX, toY, signal);
+          await sleep(60, signal);
+        } finally {
+          if (this._linuxDriver?.up) await this._linuxDriver.up(p2, "left");
+          else up.call(this._nativeDriver, p2, "left");
+        }
+      } else {
+        if (this._linuxDriver) {
+          await this._linuxDriver.click(p1, "left", 1, signal);
+        } else if (this._nativeDriver) {
+          this._nativeDriver.click(p1, "left", 1);
+        }
+        await sleep(100, signal);
+        await this.move(toX, toY, signal);
+      }
+    });
     return { from: p1, to: p2 };
   }
 
@@ -268,13 +309,15 @@ class DesktopDriver {
       await this.move(at.x, at.y, signal);
     }
     const amount = Number(dy) || -350;
-    if (this._linuxDriver) {
-      await this._linuxDriver.scroll(amount, signal);
-    } else if (this._nativeDriver) {
-      this._nativeDriver.scroll(amount);
-    } else {
-      throw new Error(this._driverError || "Desktop driver unavailable on this platform");
-    }
+    await this._withHudPointerPassthrough(async () => {
+      if (this._linuxDriver) {
+        await this._linuxDriver.scroll(amount, signal);
+      } else if (this._nativeDriver) {
+        this._nativeDriver.scroll(amount);
+      } else {
+        throw new Error(this._driverError || "Desktop driver unavailable on this platform");
+      }
+    });
     return { dy: amount };
   }
 

@@ -43,6 +43,8 @@ const { createHotkeyManager } = require("./skydive/hotkey-manager");
 const { LocalWhisperServer } = require("./skydive/local-whisper-server");
 const { ReplyWatcher } = require("./skydive/reply-watcher");
 const { createScreenReplyService } = require("./skydive/screen-replies");
+const { createPortalTokenStore } = require("./skydive/portal-token");
+const { attachHudPersistence } = require("./skydive/hud-window-state");
 
 const APP_ICON_PATH = path.join(__dirname, "..", "assets", "icon.png");
 const TRAY_ICON_PATH = path.join(__dirname, "..", "assets", "tray-icon.png");
@@ -50,6 +52,7 @@ const TRAY_ICON_PATH = path.join(__dirname, "..", "assets", "tray-icon.png");
 let mainWindow = null;
 let overlayWindow = null;
 let skydiveHudWindow = null;
+let skydiveHudClosing = false;
 let skydiveHudReplyExpanded = false;
 let tray = null;
 let activeChatAbort = null;
@@ -169,13 +172,22 @@ function createSkydiveHudWindow() {
       nodeIntegration: false,
     },
   });
+  const hud = skydiveHudWindow;
+  attachHudPersistence(hud, {
+    isCurrent: () => skydiveHudWindow === hud,
+    isClosing: () => skydiveHudClosing,
+  });
   skydiveHudWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   skydiveHudWindow.loadFile(path.join(__dirname, "skydive-hud.html"));
   skydiveHudWindow.on("closed", () => {
-    skydiveHudWindow = null;
-    skydiveHudReplyExpanded = false;
-    mainWindow?.webContents.send("skydive:wake", { open: false, source: "closed" });
-    sendOverlayCommand({ type: "edge_glow", active: false });
+    const wasCurrent = skydiveHudWindow === hud;
+    if (wasCurrent || (skydiveHudClosing && !skydiveHudWindow)) {
+      if (wasCurrent) skydiveHudWindow = null;
+      skydiveHudReplyExpanded = false;
+      mainWindow?.webContents.send("skydive:wake", { open: false, source: "closed" });
+      sendOverlayCommand({ type: "edge_glow", active: false });
+    }
+    skydiveHudClosing = false;
   });
   return skydiveHudWindow;
 }
@@ -234,6 +246,7 @@ function closeSkydiveHud({ restoreMain = true } = {}) {
   }
   sendOverlayCommand({ type: "clear" });
   if (skydiveHudWindow && !skydiveHudWindow.isDestroyed()) {
+    skydiveHudClosing = true;
     skydiveHudWindow.close();
     skydiveHudWindow = null;
   }
@@ -380,7 +393,18 @@ app.whenReady().then(() => {
   desktopDriver = new DesktopDriver({
     electronScreen: screen,
     desktopCapturer,
+    nativeImage,
     shell,
+    linuxOptions: { portal: { token: createPortalTokenStore() } },
+    setHudPointerPassthrough: (ignore) => {
+      const hud = skydiveHudWindow;
+      if (!hud || hud.isDestroyed()) return;
+      try {
+        hud.setIgnoreMouseEvents(Boolean(ignore), { forward: true });
+      } catch {
+        // The HUD may close while a desktop action is finishing.
+      }
+    },
   });
   skydiveEngine = new SkydiveEngine({
     driver: desktopDriver,
@@ -433,6 +457,10 @@ app.on("second-instance", (_evt, argv) => {
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.focus();
   }
+});
+
+app.on("before-quit", () => {
+  skydiveHudClosing = true;
 });
 
 app.on("will-quit", () => {

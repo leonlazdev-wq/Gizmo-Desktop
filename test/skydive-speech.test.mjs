@@ -58,6 +58,7 @@ test("local Whisper runtime starts once, requests automatic language detection a
     assert.equal(result.text, "hej there");
     assert.equal(requestBody.url, "http://127.0.0.1:18777/inference");
     assert.equal(requestBody.form.get("language"), "auto");
+    assert.equal(requestBody.form.get("translate"), "false");
     assert.equal(requestBody.form.get("response_format"), "json");
     manager.stop();
     assert.equal(stopped, 1);
@@ -247,6 +248,105 @@ test("screen watcher compares changed images and emits only model reply suggesti
   assert.equal(events.some((event) => event.type === "reply_suggestions" && event.suggestions.length === 3), true);
   watcher.stop();
   assert.equal(events.at(-1).active, false);
+});
+
+test("screen watcher retains a reply change detected during its cooldown", async () => {
+  const nativeImage = {
+    createFromDataURL: (value) => ({
+      resize: () => ({
+        toBitmap: () => Buffer.alloc(96 * 54 * 4, value.includes("new-message") ? 255 : value.includes("new-first") ? 80 : 0),
+      }),
+    }),
+  };
+  const image = (name) => ({ dataUrl: `data:image/png;base64,${name}` });
+  const screenshots = [image("old"), image("new-first"), image("new-message"), image("new-message"), image("new-message")];
+  const suggestions = [];
+  const events = [];
+  let now = 9000;
+  const watcher = new ReplyWatcher({
+    capture: async () => screenshots.shift(),
+    suggest: async (_before, current) => {
+      suggestions.push(current);
+      return { message: "New message", suggestions: ["Reply"] };
+    },
+    emit: (event) => events.push(event),
+    nativeImage,
+    now: () => now,
+    setTimer: () => 1,
+    clearTimer: () => {},
+  });
+  await watcher.start();
+  await watcher._tick();
+  now = 10_000;
+  await watcher._tick();
+  assert.equal(suggestions.length, 1);
+  now = 17_000;
+  await watcher._tick();
+  assert.equal(suggestions.length, 1);
+  now = 17_500;
+  await watcher._tick();
+  assert.equal(suggestions.length, 2);
+  assert.equal(events.filter((event) => event.type === "reply_suggestions").length, 2);
+  watcher.stop();
+});
+
+test("screen watcher retries a failed reply analysis after its cooldown", async () => {
+  const nativeImage = {
+    createFromDataURL: (value) => ({
+      resize: () => ({ toBitmap: () => Buffer.alloc(96 * 54 * 4, value.includes("new") ? 255 : 0) }),
+    }),
+  };
+  const screenshots = [{ dataUrl: "old" }, { dataUrl: "new" }, { dataUrl: "new" }];
+  const timers = [];
+  let now = 9000;
+  let calls = 0;
+  const watcher = new ReplyWatcher({
+    capture: async () => screenshots.shift(),
+    suggest: async () => {
+      calls++;
+      if (calls === 1) throw new Error("Temporary provider error");
+      return { suggestions: ["Looks good."] };
+    },
+    emit: () => {},
+    nativeImage,
+    now: () => now,
+    setTimer: (fn) => { timers.push(fn); return timers.length; },
+    clearTimer: () => {},
+  });
+  await watcher.start();
+  await watcher._tick();
+  assert.equal(calls, 1);
+  assert.ok(watcher.pendingChange);
+  now += 9000;
+  await watcher._tick();
+  assert.equal(calls, 2);
+  assert.equal(watcher.pendingChange, null);
+  watcher.stop();
+});
+
+test("stopping and restarting screen watch during capture creates only one polling loop", async () => {
+  const captures = [];
+  let timers = 0;
+  const watcher = new ReplyWatcher({
+    capture: () => new Promise((resolve) => captures.push(resolve)),
+    suggest: async () => ({ suggestions: [] }),
+    emit: () => {},
+    nativeImage: { createFromDataURL: () => ({ resize: () => ({ toBitmap: () => Buffer.alloc(4) }) }) },
+    setTimer: () => ++timers,
+    clearTimer: () => {},
+  });
+
+  const oldStart = watcher.start();
+  watcher.stop();
+  const currentStart = watcher.start();
+  assert.equal(captures.length, 2);
+  captures[0]({ dataUrl: "old capture" });
+  await oldStart;
+  assert.equal(timers, 0);
+  captures[1]({ dataUrl: "current capture" });
+  await currentStart;
+  assert.equal(timers, 1);
+  watcher.stop();
 });
 
 test("screen replies compare current and previous screenshots and keep emoji suggestions", async () => {

@@ -53,7 +53,7 @@
     constructor({ prepare = () => Promise.resolve({ ok: true }), transcribe = () => Promise.reject(new Error("Local speech is unavailable.")),
       onState = () => {}, onResult = () => {}, onLevel = () => {}, mediaDevices = root.navigator?.mediaDevices,
       AudioContextType = root.AudioContext || root.webkitAudioContext, now = () => Date.now(),
-      interimEveryMs = 1100, silenceMs = 650 } = {}) {
+      interimEveryMs = 850, silenceMs = 550 } = {}) {
       Object.assign(this, { prepare, transcribe, onState, onResult, onLevel, mediaDevices, AudioContextType,
         now, interimEveryMs, silenceMs });
       this.active = false;

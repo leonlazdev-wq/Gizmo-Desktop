@@ -61,12 +61,19 @@
     ],
     "files": [
       "dist/**",
+      "!dist/*.AppImage",
+      "!dist/*.tar.gz",
+      "!dist/*.yml",
+      "!dist/linux-unpacked/**",
       "electron/**",
       "assets/**"
     ],
     "asarUnpack": [
       "electron/skydive/opensky/gnome-portal.py"
     ],
+    "directories": {
+      "output": "release"
+    },
     "linux": {
       "target": [
         "AppImage",

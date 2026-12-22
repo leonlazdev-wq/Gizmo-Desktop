@@ -88,17 +88,20 @@ app.whenReady().then(async () => {
     try { return await hud.webContents.executeJavaScript(code); }
     catch (error) { throw new Error("HUD script failed: " + code + " " + error.message); }
   };
+  hud.webContents.on("console-message", (event) => console.error("HUD console:", event.message));
+  hud.webContents.on("did-fail-load", (_event, code, description, url) => console.error("HUD load failed:", code, description, url));
   async function hudUntil(code) {
     for (let i = 0; i < 80; i++) {
       if (await hudJs(code)) return;
       await delay(100);
     }
     const details = await hudJs("JSON.stringify({status:document.getElementById('status-text')?.textContent," +
-      "voice:typeof window.GizmoVoiceSession,bridge:typeof window.skydiveHud,sessions:window.__speechSessions?.length})");
+      "voice:typeof window.GizmoVoiceSession,bridge:typeof window.skydiveHud,mode:typeof window.GizmoSkydiveMode," +
+      "ready:document.documentElement.dataset.skydiveHudReady,sessions:window.__speechSessions?.length})");
     throw new Error("Timed out waiting for HUD " + code + " " + details);
   }
   await hud.loadFile(path.join(__dirname, "..", "electron", "skydive-hud.html"));
-  await hudUntil("document.getElementById('status-text').textContent.includes('Ready')");
+  await hudUntil("document.documentElement.dataset.skydiveHudReady === 'true'");
   // Create the speech mock in the page world, as the real Web Speech API lives there.
   await hudJs(`window.__speechSessions = []; window.__skydiveGoals = [];
     Object.defineProperty(window, 'SpeechRecognition', { configurable: true, value: class {

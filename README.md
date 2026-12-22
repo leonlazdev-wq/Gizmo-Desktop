@@ -184,6 +184,8 @@ npm run dist:linux
 npm run dist:win
 ```
 
+Installers are written to `release/`, separate from the renderer build in `dist/`.
+
 ### Run tests
 ```bash
 npm test
