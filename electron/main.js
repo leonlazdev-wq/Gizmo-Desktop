@@ -395,7 +395,10 @@ app.whenReady().then(() => {
     desktopCapturer,
     nativeImage,
     shell,
-    linuxOptions: { portal: { token: createPortalTokenStore() } },
+    // Keep an approved Wayland session alive while the desktop app is running.
+    // Otherwise an idle 90-second timeout can reopen the native chooser between
+    // two Skydive commands even when the person left the HUD open.
+    linuxOptions: { portal: { token: createPortalTokenStore(), keepAlive: true } },
     setHudPointerPassthrough: (ignore) => {
       const hud = skydiveHudWindow;
       if (!hud || hud.isDestroyed()) return;
@@ -467,6 +470,7 @@ app.on("will-quit", () => {
   skydiveHotkeys.close();
   skydiveEngine?.stop("App closing");
   replyWatcher?.stop("Screen reply watch stopped because Gizmo Desktop closed");
+  desktopDriver?.close?.();
   localWhisper.stop();
 });
 

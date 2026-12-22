@@ -9,14 +9,17 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const secrets = require("../electron/secrets-store.js");
 
-test("Skydive selects guide and draw from clear spoken intent unless a mode chip was chosen", () => {
+test("Skydive infers act, guide, and draw from clear spoken intent even after a mode chip choice", () => {
   const { resolveSkydiveMode } = require("../electron/skydive/execution-mode.js");
   assert.equal(resolveSkydiveMode("Show me where the video pause button is", "act"), "guide");
   assert.equal(resolveSkydiveMode("Visa var pausknappen finns", "act"), "guide");
   assert.equal(resolveSkydiveMode("Circle the pause button", "act"), "draw");
   assert.equal(resolveSkydiveMode("Rita en pil till knappen", "act"), "draw");
-  assert.equal(resolveSkydiveMode("Pause the video", "guide"), "guide");
-  assert.equal(resolveSkydiveMode("Circle the button", "guide", true), "guide");
+  assert.equal(resolveSkydiveMode("Pause the video", "guide"), "act");
+  assert.equal(resolveSkydiveMode("Please guide me to the settings", "draw", true), "guide");
+  assert.equal(resolveSkydiveMode("Draw an arrow to the pause button", "guide", true), "draw");
+  assert.equal(resolveSkydiveMode("Klicka på pausknappen", "guide", true), "act");
+  assert.equal(resolveSkydiveMode("Circle the button", "guide", true), "draw");
 });
 
 test("portal restore tokens are encrypted in the secrets vault and can be cleared", () => {
@@ -52,11 +55,12 @@ test("HUD remains above other windows and recovers from compositor hide or minim
   const calls = [];
   const timers = [];
   let visible = true;
+  let shownInactive = 0;
   let destroyed = false;
   const current = hud;
   hud.isDestroyed = () => destroyed;
   hud.isVisible = () => visible;
-  hud.showInactive = () => { calls.push("showInactive"); visible = true; };
+  hud.showInactive = () => { calls.push("showInactive"); shownInactive++; visible = true; };
   hud.setAlwaysOnTop = (...args) => calls.push(["top", ...args]);
   hud.setVisibleOnAllWorkspaces = (...args) => calls.push(["workspaces", ...args]);
   const detach = attachHudPersistence(hud, {
@@ -68,7 +72,10 @@ test("HUD remains above other windows and recovers from compositor hide or minim
   hud.emit("hide");
   timers.shift()();
   assert.equal(visible, true);
+  const shownBeforeBlur = shownInactive;
   hud.emit("blur");
+  timers.shift()();
+  assert.equal(shownInactive, shownBeforeBlur + 1);
   const minimize = { prevented: false, preventDefault() { this.prevented = true; } };
   visible = false;
   hud.emit("minimize", minimize);
@@ -79,6 +86,14 @@ test("HUD remains above other windows and recovers from compositor hide or minim
   assert.ok(calls.some((call) => Array.isArray(call) && call[0] === "workspaces" && call[1] === true));
   detach();
   destroyed = true;
+});
+
+test("the Wayland portal stays open after use until Gizmo Desktop exits", () => {
+  const { Portal } = require("../electron/skydive/opensky/gnome.js");
+  const portal = new Portal({ keepAlive: true, silent: 10 });
+  portal.rest();
+  assert.equal(portal.timer, null);
+  portal.close();
 });
 
 test("portal screenshot coordinates map to the selected monitor's logical desktop position", () => {

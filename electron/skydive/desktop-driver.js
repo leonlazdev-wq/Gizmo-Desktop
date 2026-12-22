@@ -97,6 +97,14 @@ class DesktopDriver {
     };
   }
 
+  close() {
+    try {
+      this._linuxDriver?.close?.();
+    } catch {
+      // The portal may already have ended as the desktop session closes.
+    }
+  }
+
   getDisplaySize() {
     if (this.electronScreen) {
       try {

@@ -53,9 +53,9 @@
     constructor({ prepare = () => Promise.resolve({ ok: true }), transcribe = () => Promise.reject(new Error("Local speech is unavailable.")),
       onState = () => {}, onResult = () => {}, onLevel = () => {}, mediaDevices = root.navigator?.mediaDevices,
       AudioContextType = root.AudioContext || root.webkitAudioContext, now = () => Date.now(),
-      interimEveryMs = 850, silenceMs = 550 } = {}) {
+      interimEveryMs = 1000, silenceMs = 420, minInterimSamples = SAMPLE_RATE * 1.2 } = {}) {
       Object.assign(this, { prepare, transcribe, onState, onResult, onLevel, mediaDevices, AudioContextType,
-        now, interimEveryMs, silenceMs });
+        now, interimEveryMs, silenceMs, minInterimSamples });
       this.active = false;
       this.generation = 0;
       this.stream = null;
@@ -153,7 +153,10 @@
         const sampleCount = this.utterance.reduce((total, item) => total + item.length, 0);
         if (this.hasSpeech && sampleCount >= MAX_UTTERANCE_SAMPLES) this._requestFinal();
         else if (this.hasSpeech && time - this.lastSpeechAt >= this.silenceMs) this._requestFinal();
-        else if (this.hasSpeech && sampleCount >= SAMPLE_RATE * 0.7 && time - this.lastRequestAt >= this.interimEveryMs) {
+        // Very short Whisper windows can guess the wrong language and show a
+        // translated or heavily revised fragment. Wait for enough phonetic
+        // context, then refresh while the person is still speaking.
+        else if (this.hasSpeech && sampleCount >= this.minInterimSamples && time - this.lastRequestAt >= this.interimEveryMs) {
           this._transcribe(false);
         }
       }

@@ -95,9 +95,10 @@ function portalSource(sources, displays, selected) {
 }
 
 class Portal {
-  constructor({ spawn = start, silent = SILENT, token } = {}) {
+  constructor({ spawn = start, silent = SILENT, token, keepAlive = false } = {}) {
     this.spawn = spawn;
     this.silent = silent;
+    this.keepAlive = Boolean(keepAlive);
     this.requests = new Map();
     this.id = 0;
     this.touched = false;
@@ -267,6 +268,10 @@ class Portal {
   // listening can resume with its next request.
   rest() {
     clearTimeout(this.timer);
+    if (this.keepAlive) {
+      this.timer = null;
+      return;
+    }
     this.timer = setTimeout(() => this.disconnect(ENDED), this.silent);
     this.timer.unref?.();
   }

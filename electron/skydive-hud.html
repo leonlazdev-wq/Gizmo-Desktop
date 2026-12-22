@@ -58,14 +58,14 @@
             type="text"
             autocomplete="off"
             aria-label="Skydive command or live speech transcript"
-            placeholder='Speak or type... e.g. "Minimize Codeium" or "Draw an arrow to Settings"'
+            placeholder='Speak or type... e.g. "Pause the video", "Guide me", or "Draw an arrow"'
           />
         </form>
 
         <div class="mode-switch" role="group" aria-label="Skydive mode">
-          <button type="button" class="mode-chip active" data-mode="act">Act</button>
-          <button type="button" class="mode-chip" data-mode="guide">Guide</button>
-          <button type="button" class="mode-chip" data-mode="draw">Draw</button>
+          <button type="button" class="mode-chip active" data-mode="act" title="Act on clear action requests; mode is inferred from your words">Act</button>
+          <button type="button" class="mode-chip" data-mode="guide" title="Guide visually when you ask where or how to do something">Guide</button>
+          <button type="button" class="mode-chip" data-mode="draw" title="Draw when you ask to circle, mark, highlight, or sketch">Draw</button>
         </div>
 
         <button id="btn-clear" type="button" class="icon-btn" title="Clear on-screen drawings & text">
