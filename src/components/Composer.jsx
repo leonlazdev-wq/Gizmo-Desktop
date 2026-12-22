@@ -154,6 +154,14 @@ export default function Composer({
     };
   }, []);
 
+  useEffect(() => {
+    const textarea = textareaRef.current;
+    if (!textarea) return;
+    textarea.style.height = "0px";
+    const nextHeight = Math.min(textarea.scrollHeight, 176);
+    textarea.style.height = `${Math.max(nextHeight, 72)}px`;
+  }, [value]);
+
   const isSignedIn = Boolean(authState?.authenticated);
   const isAdmin = String(authState?.role || "").toLowerCase() === "admin";
   const showSignInBanner = !isSignedIn || Boolean(authRequired);
@@ -179,6 +187,7 @@ export default function Composer({
   const canSend = !busy && (Boolean(value.trim()) || safeAttachments.length > 0);
 
   const handleKeyDown = (e) => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       if (canSend) onSend?.();
@@ -519,6 +528,7 @@ export default function Composer({
           onChange={(e) => onChange(e.target.value)}
           onKeyDown={handleKeyDown}
           placeholder={placeholder}
+          aria-label={mode === "code" ? "Message Gizmo in Code mode" : "Message Gizmo in Work mode"}
           className="w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-[14px] leading-relaxed focus:outline-none max-h-44"
           style={{ color: "var(--text-main)" }}
         />

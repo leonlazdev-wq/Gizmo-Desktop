@@ -104,9 +104,21 @@ export default function Sidebar({
             value={threadQuery}
             onChange={(e) => setThreadQuery(e.target.value)}
             placeholder="Search threads..."
+            aria-label="Search threads"
             className="w-full bg-transparent text-[11.5px] focus:outline-none"
             style={{ color: "var(--text-main)" }}
           />
+          {threadQuery && (
+            <button
+              type="button"
+              onClick={() => setThreadQuery("")}
+              aria-label="Clear thread search"
+              className="gizmo-btn flex h-4 w-4 shrink-0 items-center justify-center rounded text-[10px]"
+              style={{ color: "var(--text-faint)" }}
+            >
+              ×
+            </button>
+          )}
         </div>
 
         <div className="flex-1 overflow-y-auto space-y-0.5 pr-0.5">
