@@ -245,9 +245,3 @@ node evals/coding-eval.js --score ./comparison-run
 Scoring executes the task code and tests. Use a disposable working environment
 for code you have not reviewed. Keep model, effort and environment comparable
 when interpreting results.
-
-## License & Credits
-
-Licensed under the [MIT License](LICENSE).
-
-Desktop input and GNOME Wayland / Linux / Windows native drivers incorporate MIT-licensed modules from [saadkamal/opensky](https://github.com/saadkamal/opensky) — see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
