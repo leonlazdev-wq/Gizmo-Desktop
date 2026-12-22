@@ -15,7 +15,11 @@ app.whenReady().then(async () => {
     app.exit(1);
   });
   await win.loadFile(path.join(__dirname, "..", "dist", "index.html"));
-  const js = (code) => win.webContents.executeJavaScript(code);
+  win.webContents.on("console-message", (event) => console.error("Renderer console:", event.message));
+  const js = async (code) => {
+    try { return await win.webContents.executeJavaScript(code); }
+    catch (error) { throw new Error("Renderer script failed: " + code + " " + error.message); }
+  };
   async function until(code) {
     for (let i = 0; i < 100; i++) {
       const value = await js(code);
@@ -79,6 +83,14 @@ app.whenReady().then(async () => {
   await until("document.body.innerText.includes('Model loaded. Continue when ready.')");
   await clickButton("Continue work");
   await until("document.body.innerText.includes('Recovered model successfully.')");
+  await clickButton("Gizmo Hub");
+  await until("document.body.innerText.includes('Open the full Gizmo Web App')");
+  await clickButton("Open Gizmo Web App");
+  await until("document.body.innerText.includes('Gizmo Web App opened.')");
+  await until("window.gizmo.getWebAppRequests().then(r => r.length === 1 && r[0] === 'http://127.0.0.1:7861')");
+  if (await js("Boolean(document.querySelector('iframe'))")) throw new Error("Gizmo Hub must not frame the public app");
+  await clickButton("Gizmo Hub");
+  await until("Boolean(document.querySelector('textarea'))");
   const hud = new BrowserWindow({
     show: false, webPreferences: {
       preload: path.join(__dirname, "skydive-hud-preload.cjs"), contextIsolation: false, nodeIntegration: false, backgroundThrottling: false,
@@ -131,7 +143,7 @@ app.whenReady().then(async () => {
     const image = await win.webContents.capturePage();
     fs.writeFileSync(process.env.GIZMO_UI_SMOKE_SCREENSHOT, image.toPNG());
   }
-  console.log("UI smoke passed: settings, skills, streaming, continuation, model recovery, Skydive startup and patch undo.");
+  console.log("UI smoke passed: settings, skills, streaming, continuation, model recovery, Gizmo Hub, Skydive startup and patch undo.");
   app.exit(0);
 }).catch((error) => {
   console.error(error);

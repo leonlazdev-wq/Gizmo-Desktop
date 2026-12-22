@@ -46,6 +46,7 @@ const { createScreenReplyService } = require("./skydive/screen-replies");
 const { createPortalTokenStore } = require("./skydive/portal-token");
 const { attachHudPersistence } = require("./skydive/hud-window-state");
 const { resolveSkydiveMode } = require("./skydive/execution-mode");
+const { createGizmoWebWindow } = require("./gizmo-web-window");
 
 const APP_ICON_PATH = path.join(__dirname, "..", "assets", "icon.png");
 const TRAY_ICON_PATH = path.join(__dirname, "..", "assets", "tray-icon.png");
@@ -64,6 +65,7 @@ let replyWatcher = null;
 const mediaRuns = new Map();
 const localWhisper = new LocalWhisperServer();
 const suggestScreenReplies = createScreenReplyService();
+let gizmoWebWindow = null;
 
 function emitSkydiveEvent(event) {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("skydive:event", event);
@@ -381,11 +383,29 @@ function createTray() {
 app.whenReady().then(() => {
   try {
     const { session } = require("electron");
-    session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
-      if (["media", "audioCapture", "microphone", "clipboard-read", "display-capture"].includes(permission)) {
-        return callback(true);
+    const allowedPermissions = new Set([
+      "media", "audioCapture", "microphone", "clipboard-read", "clipboard-sanitized-write", "display-capture",
+    ]);
+    const isLocalRendererOrigin = (value) => {
+      if (typeof value !== "string") return false;
+      if (value.startsWith("file://")) return true;
+      try {
+        const url = new URL(value);
+        return ["http://127.0.0.1:5179", "http://localhost:5179"].includes(url.origin);
+      } catch {
+        return false;
       }
-      callback(false);
+    };
+    const canGrantLocalPermission = (permission, requestingUrl) =>
+      allowedPermissions.has(permission) && isLocalRendererOrigin(requestingUrl);
+    session.defaultSession.setPermissionRequestHandler((_wc, permission, callback, details = {}) => {
+      callback(canGrantLocalPermission(permission, details.requestingUrl));
+    });
+    session.defaultSession.setPermissionCheckHandler((_wc, permission, requestingOrigin) =>
+      canGrantLocalPermission(permission, requestingOrigin));
+    gizmoWebWindow = createGizmoWebWindow({
+      BrowserWindow,
+      fromPartition: (partition) => session.fromPartition(partition),
     });
   } catch {
     // Ignore if session handler unavailable
@@ -1106,8 +1126,16 @@ ipcMain.handle("skydive:approve", (_evt, { approved }) => {
 });
 
 ipcMain.handle("shell:openExternal", (_evt, url) => {
-  if (typeof url === "string" && (url.startsWith("https://") || url.startsWith("http://"))) {
-    return shell.openExternal(url);
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") return shell.openExternal(parsed.href);
+  } catch {
+    // Deny malformed and non-web URLs.
   }
   return false;
+});
+
+ipcMain.handle("gizmoWeb:open", async (_evt, url) => {
+  if (!gizmoWebWindow) return { ok: false, error: "The Gizmo Web App window is not ready yet." };
+  return gizmoWebWindow.open(url);
 });

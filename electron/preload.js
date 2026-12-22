@@ -100,4 +100,5 @@ contextBridge.exposeInMainWorld("gizmo", {
   onDeepLink: (fn) => subscribe("gizmo:deeplink", fn),
 
   openExternal: (url) => ipcRenderer.invoke("shell:openExternal", url),
+  openGizmoWebApp: (url) => ipcRenderer.invoke("gizmoWeb:open", url),
 });

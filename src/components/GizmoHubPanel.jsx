@@ -6,7 +6,6 @@ import {
   Wrench,
   Brain,
   ArrowSquareOut,
-  ArrowsClockwise,
   MagnifyingGlass,
   Calculator,
   CloudSun,
@@ -46,7 +45,7 @@ const WEB_APPS = [
 
 export default function GizmoHubPanel({ settings }) {
   const [subTab, setSubTab] = useState("webapp"); // webapp | launcher | tools | memory
-  const [iframeKey, setIframeKey] = useState(0);
+  const [webAppStatus, setWebAppStatus] = useState("");
 
   const [activeTool, setActiveTool] = useState(QUICK_TOOLS[0]);
   const [toolInput, setToolInput] = useState("");
@@ -58,6 +57,15 @@ export default function GizmoHubPanel({ settings }) {
   const [memSearch, setMemSearch] = useState("");
 
   const serverBase = (settings?.gizmoServerUrl || PUBLIC_GIZMO_SERVER_URL).replace(/\/+$/, "");
+
+  const openWebApp = async () => {
+    try {
+      const result = await window.gizmo?.openGizmoWebApp?.(serverBase);
+      setWebAppStatus(result?.ok ? "Gizmo Web App opened." : result?.error || "Could not open Gizmo.");
+    } catch (error) {
+      setWebAppStatus(error?.message || "Could not open Gizmo.");
+    }
+  };
 
   const loadMemories = async (q = "") => {
     if (!window.gizmo) return;
@@ -131,11 +139,11 @@ export default function GizmoHubPanel({ settings }) {
           {subTab === "webapp" && (
             <button
               type="button"
-              onClick={() => setIframeKey((k) => k + 1)}
+              onClick={openWebApp}
               className="flex items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 text-[11.5px] text-slate-300 hover:bg-white/[0.07]"
             >
-              <ArrowsClockwise size={13} />
-              Reload
+              <ArrowSquareOut size={13} />
+              Open / Focus
             </button>
           )}
           <button
@@ -149,16 +157,26 @@ export default function GizmoHubPanel({ settings }) {
         </div>
       </div>
 
-      {/* Tab 1: Full Live Gizmo Web App */}
+      {/* Tab 1: Live Gizmo Web App */}
       {subTab === "webapp" && (
-        <div className="relative flex-1 bg-[#0d0f12]">
-          <iframe
-            key={iframeKey}
-            src={serverBase}
-            title="Gizmo Web Studio"
-            className="h-full w-full border-0 bg-[#0d0f12]"
-            allow="microphone; camera; clipboard-read; clipboard-write"
-          />
+        <div className="flex flex-1 items-center justify-center bg-[#0d0f12] p-6">
+          <div className="max-w-lg rounded-2xl border border-white/[0.09] bg-[#141820] p-7 text-center shadow-xl">
+            <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-cyan-400/10 text-cyan-300">
+              <SquaresFour size={24} weight="duotone" />
+            </div>
+            <h2 className="text-lg font-semibold text-slate-100">Open the full Gizmo Web App</h2>
+            <p className="mt-2 text-[13px] leading-6 text-slate-400">
+              Gizmo blocks being framed inside other sites. Open it in its protected desktop window to use the web tools and sign in. The sign-in session is kept for future launches.
+            </p>
+            <button
+              type="button"
+              onClick={openWebApp}
+              className="mt-5 rounded-xl accent-bg px-5 py-2.5 text-[13px] font-semibold text-slate-950 hover:brightness-110"
+            >
+              Open Gizmo Web App
+            </button>
+            {webAppStatus && <p className="mt-3 text-[11px] text-slate-500" role="status">{webAppStatus}</p>}
+          </div>
         </div>
       )}
 
@@ -169,7 +187,7 @@ export default function GizmoHubPanel({ settings }) {
             <div>
               <h2 className="text-lg font-semibold tracking-tight">Every Gizmo Studio in One Place</h2>
               <p className="text-[13px] text-slate-400">
-                Click any studio to open your live Gizmo Web App right inside Gizmo Desktop.
+                Open a studio through your saved Gizmo Web App sign-in session.
               </p>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">

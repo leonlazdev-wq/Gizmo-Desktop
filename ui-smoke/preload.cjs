@@ -4,6 +4,7 @@ const agentListeners = new Set();
 let turns = 0;
 let loads = 0;
 const revertRequests = [];
+const webAppRequests = [];
 const settings = {
   mode: "code", activeProvider: "gizmo", activeModel: "auto", effort: "medium", workspacePath: "/fixture/project",
   gizmoServerUrl: "http://127.0.0.1:7861",
@@ -28,6 +29,8 @@ contextBridge.exposeInMainWorld("gizmo", {
   getGitDiff: async () => ({ ok: true, diff: "" }),
   listWorkspaceFiles: async () => ({ ok: true, entries: [] }),
   getRevertRequests: async () => revertRequests,
+  getWebAppRequests: async () => webAppRequests,
+  openGizmoWebApp: async (url) => { webAppRequests.push(url); return { ok: true }; },
   revertWorkspaceFile: async (_workspace, path, revision) => {
     revertRequests.push({ path, revision });
     return revertRequests.length === 1 ? { ok: false, error: "File changed since the last edit" } : { ok: true };
