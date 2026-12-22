@@ -12,7 +12,7 @@ const {
   MODEL_FILE,
   MODEL_SIZE,
 } = require("../electron/skydive/local-whisper-server.js");
-const { WhisperVoiceSession, downsample, encodeWav } = require("../electron/skydive/whisper-voice-session.js");
+const { WhisperVoiceSession, downsample, downsampleStreaming, encodeWav } = require("../electron/skydive/whisper-voice-session.js");
 const { ReplyWatcher, changedRatio } = require("../electron/skydive/reply-watcher.js");
 const { createScreenReplyService } = require("../electron/skydive/screen-replies.js");
 const { parseReplyAction } = require("../electron/skydive/reply-command.js");
@@ -86,6 +86,25 @@ test("microphone audio is downsampled and encoded as 16 kHz mono PCM WAV", () =>
   assert.equal(view.getUint32(24, true), 16000);
   assert.equal(view.getUint16(22, true), 1);
   assert.equal(view.getUint32(40, true), 6);
+});
+
+test("streaming Whisper resampling preserves callback-boundary samples at common device rates", () => {
+  for (const inputRate of [48000, 44100]) {
+    const state = { pending: new Float32Array(0), position: 0 };
+    let outputSamples = 0;
+    for (let callback = 0; callback < 10; callback++) {
+      outputSamples += downsampleStreaming(new Float32Array(2048).fill(0.1), inputRate, state).length;
+    }
+    assert.equal(outputSamples, Math.ceil(2048 * 10 * 16000 / inputRate), `${inputRate} Hz resampling`);
+
+    const session = new WhisperVoiceSession({ minInterimSamples: Number.POSITIVE_INFINITY, now: () => 0 });
+    session.active = true;
+    session.context = { sampleRate: inputRate, close: async () => {} };
+    for (let callback = 0; callback < 10; callback++) session._audio(new Float32Array(2048).fill(0.1));
+    const utteranceSamples = session.utterance.reduce((total, frame) => total + frame.length, 0);
+    assert.equal(utteranceSamples + session.frameRemainder.length, outputSamples, `${inputRate} Hz VAD framing`);
+    session.stop();
+  }
 });
 
 test("microphone permission and Whisper startup begin together before listening", async () => {

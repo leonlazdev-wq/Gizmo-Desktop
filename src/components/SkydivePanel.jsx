@@ -43,6 +43,7 @@ export default function SkydivePanel({
   const [caps, setCaps] = useState(null);
   const [previewUrl, setPreviewUrl] = useState("");
   const [capturing, setCapturing] = useState(false);
+  const [captureError, setCaptureError] = useState("");
   const [startup, setStartup] = useState(null);
   const [speechInstalled, setSpeechInstalled] = useState(null);
   const localSpeechAvailable = window.gizmo?.platform === "linux";
@@ -78,9 +79,16 @@ export default function SkydivePanel({
   const handleCapture = async () => {
     if (!window.gizmo || capturing) return;
     setCapturing(true);
-    const res = await window.gizmo.skydiveScreenshot();
-    if (res?.ok && res.dataUrl) setPreviewUrl(res.dataUrl);
-    setCapturing(false);
+    setCaptureError("");
+    try {
+      const res = await window.gizmo.skydiveScreenshot();
+      if (res?.ok && res.dataUrl) setPreviewUrl(res.dataUrl);
+      else setCaptureError(res?.error || "Screen capture did not return an image.");
+    } catch (error) {
+      setCaptureError(error?.message || "Could not capture the screen.");
+    } finally {
+      setCapturing(false);
+    }
   };
 
   const handleSelectMode = (id) => {
@@ -159,6 +167,9 @@ export default function SkydivePanel({
             {skydiveState?.replyWatchActive ? "Watching screen" : "Watch for replies"}
           </button>
         </div>
+        {skydiveState?.replyWatchMessage && (
+          <p role="status" className="-mt-3 text-[11.5px] text-amber-300">{skydiveState.replyWatchMessage}</p>
+        )}
 
         {skydiveState?.replySuggestions?.length > 0 && (
           <div className="rounded-xl border border-cyan-400/20 bg-cyan-400/[0.035] p-3.5">
@@ -449,6 +460,11 @@ export default function SkydivePanel({
                   </div>
                 )}
               </div>
+              {captureError && (
+                <p role="status" className="border-t border-amber-400/10 px-4 py-2 text-[11.5px] text-amber-300">
+                  {captureError}
+                </p>
+              )}
             </div>
 
             {/* Action History */}

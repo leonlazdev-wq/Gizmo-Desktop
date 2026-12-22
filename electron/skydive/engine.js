@@ -12,6 +12,7 @@
  */
 
 const { chatCompletion } = require("../provider-client");
+const { resolveSkydiveMode } = require("./execution-mode");
 
 const DESTRUCTIVE_TERMS =
   /\b(delete|remove|erase|wipe|format|buy|purchase|pay|checkout|send|submit|publish|post|transfer|sign out|shutdown|reboot)\b/i;
@@ -294,7 +295,8 @@ class SkydiveEngine {
     this.running = true;
     const ctrl = new AbortController();
     this._abortController = ctrl;
-    const mode = executionMode || settings.skydive?.executionMode || "act";
+    const requestedMode = executionMode || settings.skydive?.executionMode || "act";
+    const mode = resolveSkydiveMode(goal, requestedMode, true);
     const approvalPolicy = settings.skydive?.approvalPolicy || "destructive";
     const speedMode = typingSpeed || settings.skydive?.typingSpeed || "fast";
     const autoMinimize = settings.skydive?.autoMinimize !== false && mode === "act";

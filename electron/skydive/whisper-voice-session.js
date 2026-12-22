@@ -18,6 +18,45 @@
     return output;
   }
 
+  // ScriptProcessor callbacks rarely contain an exact multiple of the
+  // resampling ratio. Keep the interpolation phase and last source samples
+  // across callbacks so fractional output at a callback boundary is not lost.
+  function downsampleStreaming(input, inputRate, state = {}) {
+    if (inputRate === SAMPLE_RATE) {
+      state.pending = new Float32Array(0);
+      state.position = 0;
+      return new Float32Array(input);
+    }
+    if (!Number.isFinite(inputRate) || inputRate <= 0) return new Float32Array(0);
+    const ratio = inputRate / SAMPLE_RATE;
+    const previous = state.pending || new Float32Array(0);
+    const samples = previous.length
+      ? (() => {
+          const joined = new Float32Array(previous.length + input.length);
+          joined.set(previous);
+          joined.set(input, previous.length);
+          return joined;
+        })()
+      : input;
+    const output = [];
+    let position = Number.isFinite(state.position) ? state.position : 0;
+    const last = samples.length - 1;
+
+    while (position <= last + 1e-8) {
+      const left = Math.floor(position);
+      const mix = position - left;
+      if (mix > 1e-8 && left + 1 > last) break;
+      const right = Math.min(last, left + 1);
+      output.push(samples[left] * (1 - mix) + samples[right] * mix);
+      position += ratio;
+    }
+
+    const consumed = Math.min(samples.length, Math.max(0, Math.floor(position)));
+    state.pending = new Float32Array(samples.subarray(consumed));
+    state.position = position - consumed;
+    return new Float32Array(output);
+  }
+
   function encodeWav(frames) {
     const length = frames.reduce((total, frame) => total + frame.length, 0);
     const buffer = new ArrayBuffer(44 + length * 2);
@@ -73,6 +112,8 @@
       this.lastSpeechAt = 0;
       this.lastRequestAt = 0;
       this.noiseFloor = 0.004;
+      this.resampleState = { pending: new Float32Array(0), position: 0 };
+      this.frameRemainder = new Float32Array(0);
     }
 
     state(phase, error = "") {
@@ -122,9 +163,14 @@
 
     _audio(raw) {
       if (!this.active || !this.context) return;
-      const samples = downsample(raw, this.context.sampleRate);
-      for (let start = 0; start + FRAME_SAMPLES <= samples.length; start += FRAME_SAMPLES) {
-        const frame = samples.slice(start, start + FRAME_SAMPLES);
+      const samples = downsampleStreaming(raw, this.context.sampleRate, this.resampleState);
+      const combined = new Float32Array(this.frameRemainder.length + samples.length);
+      combined.set(this.frameRemainder);
+      combined.set(samples, this.frameRemainder.length);
+      const fullLength = Math.floor(combined.length / FRAME_SAMPLES) * FRAME_SAMPLES;
+      this.frameRemainder = new Float32Array(combined.subarray(fullLength));
+      for (let start = 0; start < fullLength; start += FRAME_SAMPLES) {
+        const frame = combined.slice(start, start + FRAME_SAMPLES);
         let energy = 0;
         for (const sample of frame) energy += sample * sample;
         const rms = Math.sqrt(energy / frame.length);
@@ -164,6 +210,10 @@
 
     _requestFinal() {
       if (this.finalRequested || !this.hasSpeech) return;
+      if (this.frameRemainder.length) {
+        this.utterance.push(this.frameRemainder);
+        this.frameRemainder = new Float32Array(0);
+      }
       if (this.inflight) {
         this.pendingFinal = true;
         return;
@@ -198,7 +248,17 @@
         this.inflight = false;
         if (final && this.finalRequested) {
           const remainingFrames = this.utterance.slice(this.finalConsumedFrames);
-          const nextSpeechAt = this.speechAfterFinalAt;
+          let nextSpeechAt = this.speechAfterFinalAt;
+          if (this.frameRemainder.length) {
+            let energy = 0;
+            for (const sample of this.frameRemainder) energy += sample * sample;
+            const rms = Math.sqrt(energy / this.frameRemainder.length);
+            if (rms > Math.max(0.009, this.noiseFloor * 2.4)) {
+              nextSpeechAt ||= this.now();
+              remainingFrames.push(this.frameRemainder);
+            }
+            this.frameRemainder = new Float32Array(0);
+          }
           this.finalConsumedFrames = 0;
           this.speechAfterFinalAt = 0;
           this.finalRequested = false;
@@ -246,6 +306,8 @@
       this.finalRequested = false;
       this.finalConsumedFrames = 0;
       this.speechAfterFinalAt = 0;
+      this.resampleState = { pending: new Float32Array(0), position: 0 };
+      this.frameRemainder = new Float32Array(0);
       this.onLevel(0);
     }
 
@@ -258,6 +320,6 @@
   }
 
   root.GizmoWhisperVoiceSession = WhisperVoiceSession;
-  root.GizmoWhisperAudio = { downsample, encodeWav };
-  if (typeof module !== "undefined" && module.exports) module.exports = { WhisperVoiceSession, downsample, encodeWav };
+  root.GizmoWhisperAudio = { downsample, downsampleStreaming, encodeWav };
+  if (typeof module !== "undefined" && module.exports) module.exports = { WhisperVoiceSession, downsample, downsampleStreaming, encodeWav };
 })(globalThis);

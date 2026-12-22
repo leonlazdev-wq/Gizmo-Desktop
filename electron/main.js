@@ -45,6 +45,7 @@ const { ReplyWatcher } = require("./skydive/reply-watcher");
 const { createScreenReplyService } = require("./skydive/screen-replies");
 const { createPortalTokenStore } = require("./skydive/portal-token");
 const { attachHudPersistence } = require("./skydive/hud-window-state");
+const { resolveSkydiveMode } = require("./skydive/execution-mode");
 
 const APP_ICON_PATH = path.join(__dirname, "..", "assets", "icon.png");
 const TRAY_ICON_PATH = path.join(__dirname, "..", "assets", "tray-icon.png");
@@ -583,14 +584,15 @@ function startSkydiveTask(payload = {}, { openHud = false } = {}) {
   const settings = loadSettings();
   if (!String(payload.goal || "").trim()) return { ok: false, error: "Enter a Skydive command first." };
   if (skydiveEngine.running) return { ok: false, error: "A Skydive task is already running." };
+  const requestedMode = payload.executionMode || settings.skydive?.executionMode || "act";
+  const executionMode = resolveSkydiveMode(payload.goal, requestedMode, true);
   if (openHud) {
-    const mode = payload.executionMode || settings.skydive?.executionMode || "act";
     openSkydiveHud({
-      minimizeMain: settings.skydive?.autoMinimize !== false && mode === "act",
-      mode, startListening: false, focusInput: false,
+      minimizeMain: settings.skydive?.autoMinimize !== false && executionMode === "act",
+      mode: executionMode, startListening: false, focusInput: false,
     });
   }
-  skydiveEngine.run({ ...payload, settings }).catch((error) => {
+  skydiveEngine.run({ ...payload, executionMode, settings }).catch((error) => {
     console.error("Skydive could not start:", error.message);
   });
   return { ok: true };

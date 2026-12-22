@@ -663,17 +663,23 @@ export default function App() {
   );
 
   const toggleReplyWatch = useCallback(async (enabled) => {
-    if (enabled) {
-      await window.gizmo?.openSkydiveHud?.({
-        minimizeMain: true,
-        startListening: true,
-        focusInput: false,
-        source: "screen-reply-watch",
-      });
-    }
-    const result = await window.gizmo?.skydiveReplyWatch?.(Boolean(enabled));
-    if (!result?.ok) {
-      setSkydiveState((prev) => ({ ...prev, replyWatchMessage: result?.error || "Could not update screen reply watch." }));
+    setSkydiveState((prev) => ({ ...prev, replyWatchMessage: "" }));
+    try {
+      if (enabled) {
+        await window.gizmo?.openSkydiveHud?.({
+          minimizeMain: true,
+          startListening: true,
+          focusInput: false,
+          source: "screen-reply-watch",
+        });
+      }
+      const result = await window.gizmo?.skydiveReplyWatch?.(Boolean(enabled));
+      if (!result?.ok) throw new Error(result?.error || "Could not update screen reply watch.");
+    } catch (error) {
+      setSkydiveState((prev) => ({
+        ...prev,
+        replyWatchMessage: error?.message || "Could not update screen reply watch.",
+      }));
     }
   }, []);
 

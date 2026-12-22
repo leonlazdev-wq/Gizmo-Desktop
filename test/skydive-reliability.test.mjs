@@ -22,6 +22,35 @@ test("Skydive infers act, guide, and draw from clear spoken intent even after a 
   assert.equal(resolveSkydiveMode("Circle the button", "guide", true), "draw");
 });
 
+test("Skydive resolves a spoken action to Act even when Guide was selected", async () => {
+  const { SkydiveEngine } = require("../electron/skydive/engine.js");
+  const events = [];
+  const clicks = [];
+  let response = 0;
+  const engine = new SkydiveEngine({
+    driver: {
+      getCapabilities: () => ({ platform: "linux", driverReady: true }),
+      captureScreen: async () => ({ dataUrl: "data:image/png;base64,AA==", width: 1000, height: 600 }),
+      click: async (x, y) => clicks.push([x, y]),
+    },
+    emitEvent: (event) => events.push(event),
+    isHudOpen: () => true,
+    chatCompletionFn: async () => response++ === 0
+      ? JSON.stringify({ action: "click", x: 500, y: 450, caption: "Pause video" })
+      : JSON.stringify({ action: "finish", text: "Paused the video." }),
+  });
+
+  await engine.run({
+    goal: "Pause the video",
+    executionMode: "guide",
+    settings: { activeProvider: "gizmo", activeModel: "fixture", skydive: { autoMinimize: false, showOverlay: false, approvalPolicy: "auto" } },
+  });
+
+  assert.equal(events.find((event) => event.type === "started").executionMode, "act");
+  assert.deepEqual(clicks, [[500, 450]]);
+  assert.ok(events.some((event) => event.type === "completed" && event.summary === "Paused the video."));
+});
+
 test("portal restore tokens are encrypted in the secrets vault and can be cleared", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gizmo-portal-token-"));
   try {
