@@ -117,7 +117,7 @@ const ALL_KNOWN_TOOLS = new Set([
   ...Object.keys(TOOL_ALIASES),
 ]);
 
-function getToolSpecsForMode(mode = "code", { skydiveEnabled = false } = {}) {
+function getToolSpecsForMode(mode = "code", { skydiveEnabled = false, workspaceAvailable = false } = {}) {
   const seen = new Set();
   const merged = [];
   const push = (spec) => {
@@ -128,6 +128,9 @@ function getToolSpecsForMode(mode = "code", { skydiveEnabled = false } = {}) {
 
   if (mode === "code") {
     for (const s of WORKSPACE_TOOL_SPECS) push(s);
+  } else if (workspaceAvailable) {
+    const terminalTool = WORKSPACE_TOOL_SPECS.find((spec) => spec.name === "run_command");
+    if (terminalTool) push(terminalTool);
   }
   for (const s of GIZMO_WEB_TOOL_DEFINITIONS) push(s);
   for (const s of MEDIA_TOOL_DEFINITIONS) push(s);
@@ -613,6 +616,76 @@ function createStreamSanitizer(emitToken) {
   };
 }
 
+function stripInlineThinking(text) {
+  return String(text || "").replace(
+    /<(?:think|analysis|reasoning)\b[^>]*>[\s\S]*?(?:<\/(?:think|analysis|reasoning)\s*>|$)/gi,
+    "",
+  );
+}
+
+function createInlineThinkingRouter(emitText, emitThought) {
+  let buffer = "";
+  let insideThought = false;
+  const openTag = /<(?:think|analysis|reasoning)\b[^>]*>/i;
+  const closeTag = /<\/(?:think|analysis|reasoning)\s*>/i;
+  const markerTail = 16;
+
+  const drain = (final = false) => {
+    while (buffer) {
+      if (insideThought) {
+        const closing = buffer.match(closeTag);
+        if (closing) {
+          if (closing.index > 0) emitThought(buffer.slice(0, closing.index));
+          buffer = buffer.slice(closing.index + closing[0].length);
+          insideThought = false;
+          continue;
+        }
+        if (final) {
+          emitThought(buffer);
+          buffer = "";
+          return;
+        }
+        const safeLength = Math.max(0, buffer.length - markerTail);
+        if (safeLength) {
+          emitThought(buffer.slice(0, safeLength));
+          buffer = buffer.slice(safeLength);
+        }
+        return;
+      }
+
+      const opening = buffer.match(openTag);
+      if (opening) {
+        if (opening.index > 0) emitText(buffer.slice(0, opening.index));
+        buffer = buffer.slice(opening.index + opening[0].length);
+        insideThought = true;
+        continue;
+      }
+      if (final) {
+        emitText(buffer);
+        buffer = "";
+        return;
+      }
+      const safeLength = Math.max(0, buffer.length - markerTail);
+      if (safeLength) {
+        emitText(buffer.slice(0, safeLength));
+        buffer = buffer.slice(safeLength);
+      }
+      return;
+    }
+  };
+
+  return {
+    push(token) {
+      if (!token) return;
+      buffer += String(token);
+      drain();
+    },
+    flush() {
+      drain(true);
+    },
+  };
+}
+
 function formatUserMessageWithAttachments(userMessage, attachments = []) {
   const baseText = String(userMessage || "");
   if (!Array.isArray(attachments) || attachments.length === 0) {
@@ -851,6 +924,16 @@ function looksLikeFalseCapabilityRefusal(text) {
   return patterns.some((re) => re.test(s));
 }
 
+function looksLikeUnexecutedActionPromise(userText, assistantText) {
+  const request = String(userText || "").trim();
+  const reply = String(assistantText || "").trim();
+  if (!request || !reply) return false;
+  if (/^(?:how (?:do i|can i|would i|to)|what|why|explain|tell me|could you (?:explain|tell me)|can you (?:explain|tell me)|is it possible to|would it be possible to)\b/i.test(request)) return false;
+  const asksForAction = /\b(?:fix|edit|change|update|create|build|run|test|open|search|find|read|inspect|verify|install|launch|write|save|move|copy|delete|remove|organize|configure|implement|add|set up|publish|submit|send)\b/i.test(request);
+  const promisesAction = /\b(?:(?:i|we)(?:\s+(?:will|am going to|are going to|can now)|['’]ll)|let me\s+(?:check|inspect|read|edit|fix|open|run|test|create|update|build|write|search|find|install|launch))\b/i.test(reply);
+  return asksForAction && promisesAction;
+}
+
 async function runAgentTurn({
   settings = {},
   mode = "code",
@@ -898,7 +981,10 @@ async function runAgentTurn({
   onEvent?.({ type: "skills_selected", skills: activeSkills.map(({ id, name, source }) => ({ id, name, source })) });
 
   const allowedTools = Array.isArray(allowedToolNames) ? new Set(allowedToolNames.map(canonicalToolName)) : null;
-  const toolSpecs = getToolSpecsForMode(normalizedMode, { skydiveEnabled: effectiveSkydive })
+  const toolSpecs = getToolSpecsForMode(normalizedMode, {
+    skydiveEnabled: effectiveSkydive,
+    workspaceAvailable: Boolean(workspacePath),
+  })
     .filter((spec) => !allowedTools || allowedTools.has(canonicalToolName(spec.name)));
   const systemPrompt = buildSystemPrompt({
     mode: normalizedMode,
@@ -966,6 +1052,7 @@ async function runAgentTurn({
   const mutatingEditTools = new Set(["write_file", "edit_file", "multi_edit", "apply_patch", "revert_file", "run_command"]);
   let effectiveApprovalMode = approvalMode;
   let refusalNudgeUsed = false;
+  let executionNudgeUsed = false;
   let nativeToolsAvailable = true;
   const advertisedNames = new Set(toolSpecs.map((spec) => canonicalToolName(spec.name)));
 
@@ -982,6 +1069,14 @@ async function runAgentTurn({
       roundText += safeTok;
       onEvent?.({ type: "token", token: safeTok, round });
     });
+    const inlineThinking = createInlineThinkingRouter(
+      (token) => sanitizer.push(token),
+      (thoughtTok) => {
+        if (!thoughtTok) return;
+        allThinking += thoughtTok;
+        onEvent?.({ type: "thinking", token: thoughtTok, round });
+      },
+    );
 
     let reply;
     let nativeResponse = null;
@@ -1002,9 +1097,10 @@ async function runAgentTurn({
           allThinking += thoughtTok;
           onEvent?.({ type: "thinking", token: thoughtTok, round });
         },
-        onToken: (tok) => sanitizer.push(tok),
+        onToken: (tok) => inlineThinking.push(tok),
       });
     } catch (error) {
+      inlineThinking.flush();
       if (signal?.aborted) {
         stopReason = "cancelled";
         finalReply = "Stopped by user. Completed actions are preserved.";
@@ -1020,15 +1116,17 @@ async function runAgentTurn({
       break;
     }
 
+    inlineThinking.flush();
+    const responseText = stripInlineThinking(reply);
     const { calls, cleanText } = nativeResponse ? {
       calls: nativeResponse.calls.map((call) => {
         const tool = canonicalToolName(call.name);
         return { tool, params: normalizeToolParams(tool, call.args) };
       }),
-      cleanText: nativeResponse.text,
-    } : extractToolCalls(reply, toolSpecs);
+      cleanText: stripInlineThinking(nativeResponse.text),
+    } : extractToolCalls(responseText, toolSpecs);
     if (!calls.length) {
-      if (!String(cleanText || reply || "").trim()) {
+      if (!String(cleanText || responseText || "").trim()) {
         stopReason = "model_error";
         finalReply = "The model returned an empty response. Review the progress and continue when ready.";
         break;
@@ -1039,10 +1137,10 @@ async function runAgentTurn({
         workspacePath &&
         !refusalNudgeUsed &&
         round + 1 < maxRounds &&
-        looksLikeFalseCapabilityRefusal(cleanText || reply)
+        looksLikeFalseCapabilityRefusal(cleanText || responseText)
       ) {
         refusalNudgeUsed = true;
-        messages.push({ role: "assistant", content: reply });
+        messages.push({ role: "assistant", content: responseText });
         messages.push({
           role: "user",
           content: [
@@ -1060,8 +1158,28 @@ async function runAgentTurn({
         continue;
       }
 
+      // Some local models answer with a promise instead of entering the tool
+      // loop. Correct that once on the initial response so requested work starts
+      // with a real tool call rather than an unexecuted plan.
+      if (
+        round === 0 &&
+        round + 1 < maxRounds &&
+        !executionNudgeUsed &&
+        toolSpecs.length > 0 &&
+        looksLikeUnexecutedActionPromise(userMessage, cleanText || responseText)
+      ) {
+        executionNudgeUsed = true;
+        onEvent?.({ type: "agent_status", message: "Starting the requested work with a real tool call…" });
+        messages.push({ role: "assistant", content: String(responseText || cleanText || "") });
+        messages.push({
+          role: "user",
+          content: "You promised to perform the requested task but did not call a tool. Start the work now with the single most useful real tool call from the available tool list. Do not send another promise, plan, or explanation.",
+        });
+        continue;
+      }
+
       sanitizer.flush();
-      finalReply = cleanText || String(reply || "").trim();
+      finalReply = cleanText || responseText.trim();
       break;
     }
 
@@ -1094,9 +1212,9 @@ async function runAgentTurn({
 
       const mediaApproval = MEDIA_TOOL_NAMES.has(call.tool);
       const needsApproval = mediaApproval || (
-        normalizedMode === "code" &&
         typeof requestApproval === "function" &&
-        ((effectiveApprovalMode === "suggest" && mutatingEditTools.has(call.tool)) ||
+        (((normalizedMode === "code" || call.tool === "run_command") &&
+          effectiveApprovalMode === "suggest" && mutatingEditTools.has(call.tool)) ||
           (effectiveApprovalMode === "auto_edit" && call.tool === "run_command")));
 
       if (needsApproval) {
@@ -1177,7 +1295,7 @@ async function runAgentTurn({
       break;
     }
     roundSummaries.set(messages.length, summarizeToolRound(calls, roundResults));
-    messages.push({ role: "assistant", content: reply, ...(nativeResponse ? { nativeResponse } : {}) });
+    messages.push({ role: "assistant", content: responseText, ...(nativeResponse ? { nativeResponse } : {}) });
 
     const perToolBudget = Math.max(3500, Math.floor(16000 / Math.max(1, roundResults.length)));
     const resultContents = roundResults.map((r) => {
@@ -1214,11 +1332,25 @@ async function runAgentTurn({
         "You have completed your tool calls for this turn. Do NOT call any more tools. Provide a clear, concise, thorough final answer to the user based on all tool outputs gathered above.",
     });
     try {
+      const synthesisThinking = createInlineThinkingRouter(
+        (token) => onEvent?.({ type: "token", token, round: maxRounds }),
+        (token) => {
+          if (!token) return;
+          allThinking += token;
+          onEvent?.({ type: "thinking", token, round: maxRounds });
+        },
+      );
       const synthesis = await chatCompletionFn({
         settings, provider, model, messages: modelMessages(), effort, useWebChat: false, signal,
-        onToken: (tok) => onEvent?.({ type: "token", token: tok, round: maxRounds }),
+        onThought: (token) => {
+          if (!token) return;
+          allThinking += token;
+          onEvent?.({ type: "thinking", token, round: maxRounds });
+        },
+        onToken: (token) => synthesisThinking.push(token),
       });
-      const { cleanText } = extractToolCalls(synthesis, toolSpecs);
+      synthesisThinking.flush();
+      const { cleanText } = extractToolCalls(stripInlineThinking(synthesis), toolSpecs);
       finalReply = cleanText || "The model reached its step limit while working.";
     } catch (error) {
       if (signal?.aborted) throw error;
@@ -1246,6 +1378,8 @@ module.exports = {
   extractToolCalls,
   extractToolCall,
   createStreamSanitizer,
+  createInlineThinkingRouter,
+  stripInlineThinking,
   looksLikeFalseCapabilityRefusal,
   formatUserMessageWithAttachments,
   dispatchDesktopTool,

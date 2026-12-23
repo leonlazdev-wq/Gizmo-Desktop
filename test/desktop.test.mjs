@@ -26,7 +26,7 @@ const {
   runAgentTurn,
 } = require("../electron/agent-loop");
 const gizmoTools = require("../electron/gizmo-tools");
-const { parseWakeCommand } = await import("../src/lib/wakeword.mjs");
+const { parseWakeCommand, appendDictatedText, VoiceWakeController } = await import("../src/lib/wakeword.mjs");
 
 function makeTempDir() {
   return fs.mkdtempSync(path.join(os.tmpdir(), "gizmo-desktop-test-"));
@@ -45,11 +45,39 @@ test("settings store merges and persists securely", () => {
       dir,
     );
     assert.equal(updated.effort, "high");
-    assert.equal(updated.skydive.executionMode, "guide");
+    assert.equal(updated.skydive.executionMode, "act");
     assert.equal(updated.skydive.wakeWord, "hey gizmo");
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("legacy Skydive modes migrate to the unified action mode when loaded", () => {
+  const dir = makeTempDir();
+  const settingsPath = path.join(dir, "settings.json");
+  try {
+    fs.writeFileSync(settingsPath, JSON.stringify({ skydive: { executionMode: "draw" } }));
+    assert.equal(settingsStore.loadSettings(dir).skydive.executionMode, "act");
+    assert.equal(JSON.parse(fs.readFileSync(settingsPath, "utf8")).skydive.executionMode, "act");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Skydive browser navigation actions map to platform keyboard shortcuts", async () => {
+  const driver = Object.create(DesktopDriver.prototype);
+  const presses = [];
+  driver.press = async (shortcut) => { presses.push(shortcut); return { pressed: shortcut }; };
+  driver.platform = "linux";
+  await driver.browserAction("browser_back");
+  await driver.browserAction("browser_forward");
+  await driver.browserAction("browser_reload");
+  assert.deepEqual(presses, ["Alt+Left", "Alt+Right", "Ctrl+R"]);
+  driver.platform = "darwin";
+  await driver.browserAction("browser_back");
+  await driver.browserAction("browser_reload");
+  assert.deepEqual(presses.slice(-2), ["Command+Left", "Command+R"]);
+  await assert.rejects(() => driver.browserAction("not-a-browser-action"), /Unsupported browser action/);
 });
 
 test("skills store creates, toggles, prompts, and deletes custom SKILL.md skills", () => {
@@ -116,6 +144,36 @@ test("wake-word parser extracts Hey Gizmo commands cleanly", () => {
 
   const c = parseWakeCommand("just talking normally");
   assert.equal(c.matched, false);
+});
+
+test("voice dictation puts every spoken phrase into text without requiring a wake word", () => {
+  assert.equal(appendDictatedText("Fix the test", " and rerun it "), "Fix the test and rerun it");
+  assert.equal(appendDictatedText("", "Open the settings"), "Open the settings");
+  const previousWindow = globalThis.window;
+  const previousSpeechRecognition = globalThis.SpeechRecognition;
+  let recognition;
+  globalThis.window = { gizmo: { platform: "win32" } };
+  globalThis.SpeechRecognition = class {
+    constructor() { recognition = this; }
+    start() { this.onstart?.(); }
+    abort() {}
+  };
+  const spoken = [];
+  const controller = new VoiceWakeController({ onCommand: (text) => spoken.push(text) });
+  try {
+    controller.start({ requireWakeWord: false });
+    const result = [{ transcript: "Open the settings" }];
+    result.isFinal = true;
+    recognition.onresult({ resultIndex: 0, results: [result] });
+    assert.deepEqual(spoken, ["Open the settings"]);
+    assert.equal(controller.running, true);
+  } finally {
+    controller.stop();
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
+    if (previousSpeechRecognition === undefined) delete globalThis.SpeechRecognition;
+    else globalThis.SpeechRecognition = previousSpeechRecognition;
+  }
 });
 
 test("Skydive parser & safety approval guard work cleanly", () => {
@@ -503,6 +561,48 @@ test("signed-out state returns authRequired: true, never calls server model endp
     assert.ok(discovered.groups.some((g) => g.id === "openai" && g.models[0].id === "gpt-5-mini"));
   } finally {
     await Promise.all([gizmoServer.close(), ollamaServer.close()]);
+  }
+});
+
+test("Ollama discovery distinguishes installed models from models currently loaded in memory", async () => {
+  const ollamaServer = await startMockServer((req, res) => {
+    res.setHeader("Content-Type", "application/json");
+    if (req.url === "/api/tags") {
+      res.end(JSON.stringify({ models: [{ name: "qwen2.5:14b" }, { name: "llama3.2:latest" }] }));
+      return;
+    }
+    if (req.url === "/api/ps") {
+      res.end(JSON.stringify({ models: [{ name: "llama3.2:latest", size: 1234 }] }));
+      return;
+    }
+    res.writeHead(404).end();
+  });
+
+  try {
+    const discovered = await providerClient.discoverModels({
+      gizmoServerUrl: "",
+      gizmoToken: "",
+      ollamaUrl: ollamaServer.url,
+      llamaServerUrl: "",
+      lmStudioUrl: "",
+    });
+    const ollama = discovered.groups.find((group) => group.id === "ollama");
+    assert.ok(ollama);
+    assert.equal(ollama.models.find((model) => model.id === "llama3.2:latest").loaded, true);
+    assert.equal(ollama.models.find((model) => model.id === "qwen2.5:14b").loaded, false);
+    assert.equal(ollama.models.every((model) => model.loadedKnown), true);
+    assert.equal(discovered.status.ollama.detail, "2 available · 1 loaded");
+    const loadedStatus = await providerClient.getLocalRuntimeStatus({
+      activeProvider: "ollama", activeModel: "llama3.2:latest", ollamaUrl: ollamaServer.url,
+    });
+    const availableStatus = await providerClient.getLocalRuntimeStatus({
+      activeProvider: "ollama", activeModel: "qwen2.5:14b", ollamaUrl: ollamaServer.url,
+    });
+    assert.equal(loadedStatus.state, "Loaded in memory");
+    assert.equal(availableStatus.state, "Available · not loaded");
+    assert.deepEqual(await providerClient.getLocalRuntimeStatus({ activeProvider: "openai" }), { local: false });
+  } finally {
+    await ollamaServer.close();
   }
 });
 

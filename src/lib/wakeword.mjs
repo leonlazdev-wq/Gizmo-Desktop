@@ -24,6 +24,13 @@ export function parseWakeCommand(transcript, wakeWord = "hey gizmo") {
   return { matched: false, command: "" };
 }
 
+export function appendDictatedText(current, transcript) {
+  const left = String(current || "").trimEnd();
+  const right = String(transcript || "").trim();
+  if (!right) return left;
+  return left ? `${left} ${right}` : right;
+}
+
 // The HUD uses the same restart and permission handling.
 import "../../electron/skydive/voice-session.js";
 import "../../electron/skydive/whisper-voice-session.js";

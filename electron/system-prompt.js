@@ -149,6 +149,7 @@ function formatToolManual(toolSpecs = []) {
     '- Run a command/tests: `<tool_call>{"tool":"run_command","params":{"command":"npm test"}}</tool_call>`',
     '- Test a live web UI: `<tool_call>{"tool":"browser_test_feature","params":{"url":"http://localhost:3000","check_console":true}}</tool_call>`',
     "Rules:",
+    "- When the user asks you to perform an action and tools are available, start by calling the needed real tool. Do not send a promise or plan as the first response.",
     "- Wait for tool results before continuing; emit no `<tool_call>` when giving your final answer.",
     "- Call ONLY tools listed below. Never fabricate file contents, command outputs, test results, git diffs, or browser results.",
     "- If a tool returns an error (such as a target mismatch hint), inspect the hint and immediately self-correct.",

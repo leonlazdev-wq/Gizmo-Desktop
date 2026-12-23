@@ -13,6 +13,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawn, execFile } = require("node:child_process");
 const { screenCoordinates, portalFrameDataUrl } = require("./screen-coordinates");
+const { parseTesseractTsv, findScreenTextTarget } = require("./screen-targeting");
 
 function isKdeDesktop(env = process.env) {
   return String(env.XDG_CURRENT_DESKTOP || "").toUpperCase().includes("KDE");
@@ -29,6 +30,22 @@ function execFilePromise(file, args, options = {}) {
       resolve({ stdout, stderr });
     });
   });
+}
+
+function findExecutable(command, env = process.env) {
+  const suffixes = process.platform === "win32" ? [".exe", ".cmd", ""] : [""];
+  for (const dir of String(env.PATH || "").split(path.delimiter).filter(Boolean)) {
+    for (const suffix of suffixes) {
+      const candidate = path.join(dir, `${command}${suffix}`);
+      try {
+        fs.accessSync(candidate, process.platform === "win32" ? fs.constants.F_OK : fs.constants.X_OK);
+        return candidate;
+      } catch {
+        // Continue through PATH without spawning a separate `which` process.
+      }
+    }
+  }
+  return "";
 }
 
 function sleep(ms, signal) {
@@ -58,6 +75,8 @@ class DesktopDriver {
     this._linuxDriver = null;
     this._nativeDriver = null;
     this._coordinateSpace = null;
+    this._tesseractPath = findExecutable("tesseract");
+    this._screenTextTargets = [];
     this._initPlatformDriver();
   }
 
@@ -94,6 +113,7 @@ class DesktopDriver {
             : "macOS Quartz",
       driverReady: Boolean(this._linuxDriver || this._nativeDriver),
       driverError: this._driverError || null,
+      screenTextReading: Boolean(this._tesseractPath),
     };
   }
 
@@ -238,6 +258,47 @@ class DesktopDriver {
     throw new Error(
       "Could not capture screen. On Linux Wayland, allow screen sharing when prompted by the desktop portal.",
     );
+  }
+
+  async readScreenText(shot, signal) {
+    this._screenTextTargets = [];
+    if (!this._tesseractPath) {
+      return { available: false, targets: [], reason: "Tesseract OCR is not installed." };
+    }
+    if (signal?.aborted) throw signal.reason || new Error("Aborted");
+    const match = String(shot?.dataUrl || "").match(/^data:image\/(png|jpeg);base64,([A-Za-z0-9+/=]+)$/);
+    if (!match) return { available: false, targets: [], reason: "The screenshot format is not supported for OCR." };
+
+    const tmpFile = path.join(os.tmpdir(), `gizmo-skydive-ocr-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${match[1] === "jpeg" ? "jpg" : "png"}`);
+    try {
+      fs.writeFileSync(tmpFile, Buffer.from(match[2], "base64"), { mode: 0o600 });
+      const { stdout } = await execFilePromise(this._tesseractPath, [tmpFile, "stdout", "-l", "eng", "tsv"], {
+        timeout: 5000,
+        maxBuffer: 2 * 1024 * 1024,
+        signal,
+        windowsHide: true,
+      });
+      this._screenTextTargets = parseTesseractTsv(stdout, shot.width, shot.height);
+      return { available: true, targets: this._screenTextTargets };
+    } catch (err) {
+      if (signal?.aborted) throw signal.reason || err;
+      return { available: false, targets: [], reason: String(err.message || "OCR failed").slice(0, 180) };
+    } finally {
+      try {
+        fs.unlinkSync(tmpFile);
+      } catch {
+        // The temporary screenshot is private; best-effort cleanup on every OCR exit.
+      }
+    }
+  }
+
+  async clickText(requestedText, hintX = 500, hintY = 500, signal) {
+    const target = findScreenTextTarget(this._screenTextTargets, requestedText, hintX, hintY);
+    if (!target) {
+      throw new Error(`Could not find visible text “${String(requestedText || "").slice(0, 80)}”. Use a coordinate click instead.`);
+    }
+    await this.click(target.x, target.y, "left", 1, signal);
+    return { text: target.text, x: target.x, y: target.y, confidence: target.confidence };
   }
 
   async move(xNorm, yNorm, signal) {
@@ -417,6 +478,18 @@ class DesktopDriver {
       throw new Error(this._driverError || "Desktop driver unavailable on this platform");
     }
     return { pressed: combo };
+  }
+
+  async browserAction(action, signal) {
+    const modifier = this.platform === "darwin" ? "Command" : "Ctrl";
+    const shortcuts = {
+      browser_back: this.platform === "darwin" ? "Command+Left" : "Alt+Left",
+      browser_forward: this.platform === "darwin" ? "Command+Right" : "Alt+Right",
+      browser_reload: `${modifier}+R`,
+    };
+    const shortcut = shortcuts[String(action || "")];
+    if (!shortcut) throw new Error(`Unsupported browser action: ${action}`);
+    return this.press(shortcut, signal);
   }
 
   async _runKwinWindowAction(titleQuery, action, signal) {
@@ -641,18 +714,78 @@ class DesktopDriver {
   }
 
   async openUrl(url) {
-    const parsed = new URL(String(url || "").startsWith("http") ? url : `https://${url}`);
+    const raw = String(url || "").trim();
+    const parsed = new URL(raw.startsWith("http") ? raw : `https://${raw}`);
     if (!["http:", "https:"].includes(parsed.protocol)) {
       throw new Error("Blocked non-HTTP URL");
     }
-    if (this.shell) {
-      await this.shell.openExternal(parsed.href);
-    } else {
-      const cmd = this.platform === "win32" ? "cmd" : "xdg-open";
-      const args = this.platform === "win32" ? ["/c", "start", "", parsed.href] : [parsed.href];
-      spawn(cmd, args, { detached: true, stdio: "ignore" }).unref();
+    // Fast path: if a browser is already running, ask it to open a new tab.
+    // This avoids slow app-launch and reuses the existing Chrome/Chromium window.
+    const browserBins = this.platform === "win32"
+      ? ["chrome", "msedge", "brave"]
+      : this.platform === "darwin"
+        ? ["Google Chrome", "Chromium", "Brave Browser", "Microsoft Edge"]
+        : ["google-chrome-stable", "google-chrome", "chromium-browser", "chromium", "brave-browser", "microsoft-edge"];
+    const trySpawn = (cmd, args) => new Promise((resolve) => {
+      let settled = false;
+      let timer;
+      const finish = (started) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(started);
+      };
+      try {
+        const child = spawn(cmd, args, { detached: true, stdio: "ignore" });
+        child.once("error", () => finish(false));
+        child.once("spawn", () => {
+          try { child.unref(); } catch {}
+          finish(true);
+        });
+        timer = setTimeout(() => finish(false), 1200);
+      } catch {
+        finish(false);
+      }
+    });
+
+    if (this.platform === "win32") {
+      // 'start' will reuse existing default browser
+      await trySpawn("cmd", ["/c", "start", "", parsed.href]);
+      return { opened: parsed.href, mode: "default-browser" };
     }
-    return { opened: parsed.href };
+
+    if (this.platform === "darwin") {
+      if (this.shell && typeof this.shell.openExternal === "function") {
+        await this.shell.openExternal(parsed.href);
+        return { opened: parsed.href, mode: "default-browser" };
+      }
+      if (!(await trySpawn("open", [parsed.href]))) {
+        throw new Error("Could not start a browser to open that website.");
+      }
+      return { opened: parsed.href, mode: "default-browser" };
+    }
+
+    // Try known browser binaries first (reuses existing session via remote)
+    for (const bin of browserBins) {
+      const executable = findExecutable(bin);
+      if (!executable) continue;
+      const ok = await trySpawn(executable, [parsed.href]);
+      if (ok) return { opened: parsed.href, mode: "browser-bin", browser: bin };
+    }
+
+    // Fallback to xdg-open (default browser)
+    if (this.shell && typeof this.shell.openExternal === "function") {
+      try {
+        await this.shell.openExternal(parsed.href);
+        return { opened: parsed.href, mode: "shell-openExternal" };
+      } catch {
+        // Try the Linux desktop launcher below if Electron's shell bridge is unavailable.
+      }
+    }
+    if (!(await trySpawn("xdg-open", [parsed.href]))) {
+      throw new Error("Could not start a browser to open that website.");
+    }
+    return { opened: parsed.href, mode: "xdg-open" };
   }
 
   async openApp(appName) {

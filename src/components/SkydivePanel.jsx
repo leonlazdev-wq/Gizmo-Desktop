@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Crosshair,
@@ -10,27 +10,18 @@ import {
   Check,
   X,
   Eye,
-  CursorClick,
-  Compass,
-  Flask,
 } from "@phosphor-icons/react";
-
-const EXEC_MODES = [
-  { id: "act", label: "Act", desc: "Clicks, types & controls apps", icon: CursorClick },
-  { id: "guide", label: "Guide", desc: "Points & highlights on screen", icon: Compass },
-  { id: "dry_run", label: "Dry Run", desc: "Plans & previews only", icon: Flask },
-];
 
 export default function SkydivePanel({
   settings,
   onSaveSettings,
   wakeListening,
-  wakeAwake,
   wakeError,
   onOpenHud,
   lastTranscript,
   audioLevel,
   onToggleWake,
+  dictationUpdate,
   skydiveState,
   onStartSkydive,
   onStopSkydive,
@@ -38,7 +29,7 @@ export default function SkydivePanel({
   onToggleReplyWatch,
 }) {
   const [goal, setGoal] = useState("");
-  const [execMode, setExecMode] = useState(settings?.skydive?.executionMode || "act");
+  const goalInputRef = useRef(null);
   const [typingSpeed, setTypingSpeed] = useState(settings?.skydive?.typingSpeed || "fast");
   const [caps, setCaps] = useState(null);
   const [previewUrl, setPreviewUrl] = useState("");
@@ -71,6 +62,13 @@ export default function SkydivePanel({
   }, []);
 
   useEffect(() => {
+    const text = String(dictationUpdate?.text || "").trim();
+    if (!text || !dictationUpdate?.revision) return;
+    setGoal((current) => current.trim() ? `${current.trimEnd()} ${text}` : text);
+    goalInputRef.current?.focus();
+  }, [dictationUpdate?.revision]);
+
+  useEffect(() => {
     if (skydiveState?.latestScreenshot) {
       setPreviewUrl(skydiveState.latestScreenshot);
     }
@@ -91,15 +89,10 @@ export default function SkydivePanel({
     }
   };
 
-  const handleSelectMode = (id) => {
-    setExecMode(id);
-    onSaveSettings?.({ skydive: { executionMode: id } });
-  };
-
   const handleSubmit = (e) => {
     e.preventDefault();
     if (!goal.trim()) return;
-    onStartSkydive(goal.trim(), execMode, typingSpeed);
+    onStartSkydive(goal.trim(), "act", typingSpeed);
   };
 
   return (
@@ -121,7 +114,7 @@ export default function SkydivePanel({
                 </span>
               </div>
               <p className="text-[12.5px] text-zinc-400">
-                Say <span className="font-mono text-zinc-200">&ldquo;Hey Gizmo&rdquo;</span> or type below — {localSpeechAvailable ? "local Whisper Turbo automatically detects language, including English and Swedish" : "system speech recognition listens"} while Skydive controls your apps.
+                Use the mic to dictate into the command box, edit the text, then launch it. {localSpeechAvailable ? "Local Whisper Turbo detects languages including English and Swedish." : "System speech recognition is used."}
               </p>
             </div>
           </div>
@@ -135,6 +128,14 @@ export default function SkydivePanel({
                 {caps.sessionType} ·{" "}
                 <span className={caps.driverReady ? "text-emerald-400" : "text-amber-400"}>
                   {caps.driverReady ? "Driver Ready" : "Check Permissions"}
+                </span>
+              </div>
+              <div
+                className="rounded-lg border border-white/[0.08] bg-white/[0.02] px-3 py-1.5 font-mono text-[11px] text-zinc-400"
+                title={caps.screenTextReading ? "Visible button and link labels can be targeted by text." : "Install Tesseract OCR to enable label targeting. Coordinate clicks still work."}
+              >
+                Text targets: <span className={caps.screenTextReading ? "text-emerald-400" : "text-amber-400"}>
+                  {caps.screenTextReading ? "Ready" : "Coordinates only"}
                 </span>
               </div>
             </div>
@@ -183,7 +184,7 @@ export default function SkydivePanel({
                 </li>
               ))}
             </ol>
-            <p className="mt-2 text-[10.5px] text-zinc-500">Focus the reply field in the other app, then say “type option two” or “send option two” to Skydive.</p>
+            <p className="mt-2 text-[10.5px] text-zinc-500">Dictate “type option two” or “send option two” into the command box, review it, then press Launch Skydive.</p>
           </div>
         )}
 
@@ -246,9 +247,9 @@ export default function SkydivePanel({
 
         {/* Main 2-Column Workspace */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          {/* Left: Voice + Command + Mode */}
+          {/* Left: Voice + Command */}
           <div className="lg:col-span-5 space-y-4">
-            {/* Hey Gizmo Voice Card */}
+            {/* Voice Dictation Card */}
             <div className="rounded-2xl border border-white/[0.09] bg-[#121318] p-5 flex flex-col items-center text-center">
               <button
                 type="button"
@@ -272,13 +273,11 @@ export default function SkydivePanel({
 
               <div className="mt-3.5 text-[14px] font-semibold text-zinc-100">
                 {wakeListening
-                  ? wakeAwake
-                    ? "Awake — Speak your command..."
-                    : 'Listening for "Hey Gizmo"...'
-                  : 'Click to wake "Hey Gizmo"'}
+                  ? "Listening — speak to dictate"
+                  : "Click mic to dictate"}
               </div>
               <p className="mt-1 text-[12px] text-zinc-500">
-                Or press{" "}
+                Dictation fills the command box; it will not run until you press Launch. Or press{" "}
                 <kbd className="rounded border border-white/[0.12] bg-white/[0.05] px-1.5 py-0.5 font-mono text-[10.5px] text-zinc-300">
                   {settings?.skydive?.hotkey || "Ctrl+Shift+G"}
                 </kbd>{" "}
@@ -311,28 +310,8 @@ export default function SkydivePanel({
               )}
             </div>
 
-            {/* Execution Mode Selector */}
-            <div className="grid grid-cols-3 gap-2">
-              {EXEC_MODES.map((m) => {
-                const Icon = m.icon;
-                const active = execMode === m.id;
-                return (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => handleSelectMode(m.id)}
-                    className={`rounded-xl border p-2.5 text-left transition active:scale-[0.98] ${
-                      active
-                        ? "accent-soft"
-                        : "border-white/[0.08] bg-white/[0.02] text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-200"
-                    }`}
-                  >
-                    <Icon size={16} weight={active ? "duotone" : "regular"} className="mb-1" />
-                    <div className="text-[12px] font-semibold">{m.label}</div>
-                    <div className="text-[10px] opacity-75 leading-tight mt-0.5">{m.desc}</div>
-                  </button>
-                );
-              })}
+            <div className="rounded-xl border border-cyan-400/15 bg-cyan-400/[0.035] px-3 py-2 text-[11.5px] text-zinc-300">
+              One Skydive mode: Gizmo can look, guide, draw, and act in the same task.
             </div>
 
             {/* Typing Speed + Auto-Minimize Strip */}
@@ -376,6 +355,7 @@ export default function SkydivePanel({
               className="rounded-2xl border border-white/[0.09] bg-[#121318] p-3.5 space-y-2.5"
             >
               <textarea
+                ref={goalInputRef}
                 rows={3}
                 value={goal}
                 onChange={(e) => setGoal(e.target.value)}

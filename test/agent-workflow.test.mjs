@@ -6,11 +6,138 @@ import path from "node:path";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { runAgentTurn } = require("../electron/agent-loop");
+const { runAgentTurn, getToolSpecsForMode, createInlineThinkingRouter, stripInlineThinking } = require("../electron/agent-loop");
 
 function call(tool, params) {
   return `<tool_call>${JSON.stringify({ tool, params })}</tool_call>`;
 }
+
+test("Code Agent exposes real terminal tools and executes them inside the selected workspace", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "gizmo-agent-terminal-"));
+  const workspace = path.join(root, "workspace");
+  const data = path.join(root, "data");
+  fs.mkdirSync(workspace);
+  fs.mkdirSync(data);
+  fs.writeFileSync(path.join(workspace, "check.cjs"), 'console.log("terminal tool works");\n');
+  assert.ok(getToolSpecsForMode("code").some((spec) => spec.name === "run_command"));
+  assert.equal(getToolSpecsForMode("work").some((spec) => spec.name === "run_command"), false);
+  assert.ok(getToolSpecsForMode("work", { workspaceAvailable: true }).some((spec) => spec.name === "run_command"));
+  assert.ok(getToolSpecsForMode("work").some((spec) => spec.name === "web_search"));
+  let round = 0;
+  try {
+    const result = await runAgentTurn({
+      workspacePath: workspace,
+      skillBaseDir: data,
+      mode: "code",
+      settings: { code: { approvalMode: "full_auto" } },
+      userMessage: "Run check.cjs in the terminal and report what it prints.",
+      chatCompletionFn: async ({ messages }) => {
+        if (round++ === 0) return call("run_command", { command: "node check.cjs" });
+        assert.match(messages.at(-1).content, /terminal tool works/);
+        return "The terminal printed: terminal tool works.";
+      },
+    });
+    assert.equal(result.toolCalls.length, 1);
+    assert.equal(result.toolCalls[0].tool, "run_command");
+    assert.equal(result.toolCalls[0].status, "done");
+    assert.equal(result.toolCalls[0].result.result.stdout, "terminal tool works");
+    assert.match(result.reply, /terminal tool works/);
+
+    let workRound = 0;
+    let workApprovals = 0;
+    const workResult = await runAgentTurn({
+      workspacePath: workspace,
+      skillBaseDir: data,
+      mode: "work",
+      settings: { code: { approvalMode: "auto_edit" } },
+      userMessage: "Run the current workspace check script.",
+      requestApproval: async (entry) => {
+        workApprovals++;
+        assert.equal(entry.tool, "run_command");
+        return true;
+      },
+      chatCompletionFn: async ({ messages }) => {
+        if (workRound++ === 0) return call("run_command", { command: "node check.cjs" });
+        assert.match(messages.at(-1).content, /terminal tool works/);
+        return "The workspace check passed.";
+      },
+    });
+    assert.equal(workResult.toolCalls[0].status, "done");
+    assert.equal(workApprovals, 1);
+    assert.match(workResult.reply, /workspace check passed/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("inline local-model thinking tags stream as reasoning and stay out of the answer", () => {
+  const visible = [];
+  const thinking = [];
+  const router = createInlineThinkingRouter((token) => visible.push(token), (token) => thinking.push(token));
+  for (const token of ["Answer: ", "<thi", "nk>checking ", "the result", "</thi", "nk> 4"]) router.push(token);
+  router.flush();
+
+  assert.equal(visible.join(""), "Answer:  4");
+  assert.equal(thinking.join(""), "checking the result");
+  assert.equal(stripInlineThinking("<think>private detail</think>Answer"), "Answer");
+});
+
+test("live inline model reasoning is retained in the completed agent turn", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "gizmo-inline-thinking-"));
+  const events = [];
+  try {
+    const result = await runAgentTurn({
+      skillBaseDir: root,
+      userMessage: "What is 2 + 2?",
+      onEvent: (event) => events.push(event),
+      chatCompletionFn: async ({ onToken }) => {
+        for (const token of ["<thi", "nk>Checking the arithmetic.", "</think>", " 4"]) onToken(token);
+        return "<think>Checking the arithmetic.</think> 4";
+      },
+    });
+    assert.equal(result.reply, "4");
+    assert.equal(result.thinking, "Checking the arithmetic.");
+    assert.match(events.filter((event) => event.type === "thinking").map((event) => event.token).join(""), /Checking the arithmetic\./);
+    assert.equal(events.filter((event) => event.type === "token").map((event) => event.token).join("").includes("<think>"), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("an initial promise is corrected into a real tool call before the turn can finish", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "gizmo-initial-tool-loop-"));
+  const workspace = path.join(root, "workspace");
+  const data = path.join(root, "data");
+  fs.mkdirSync(workspace);
+  fs.mkdirSync(data);
+  fs.writeFileSync(path.join(workspace, "item.js"), "export const status = 'old';\n");
+  let step = 0;
+  const events = [];
+  try {
+    const result = await runAgentTurn({
+      workspacePath: workspace,
+      skillBaseDir: data,
+      settings: { code: { approvalMode: "full_auto" } },
+      userMessage: "Edit item.js and run the test",
+      onEvent: (event) => events.push(event),
+      chatCompletionFn: async ({ messages }) => {
+        if (step++ === 0) return "I'll edit the file and verify the test now.";
+        if (step === 2) {
+          assert.match(messages.at(-1).content, /You promised to perform the requested task/);
+          return call("edit_file", { path: "item.js", target: "old", replacement: "ready" });
+        }
+        assert.match(fs.readFileSync(path.join(workspace, "item.js"), "utf8"), /ready/);
+        return "Updated item.js and verified the change.";
+      },
+    });
+
+    assert.equal(result.reply, "Updated item.js and verified the change.");
+    assert.deepEqual(result.toolCalls.map((tool) => tool.status), ["done"]);
+    assert.ok(events.some((event) => event.type === "agent_status" && /real tool call/.test(event.message)));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test("a coding turn recovers from a failed edit and verifies the change", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "gizmo-coding-turn-"));

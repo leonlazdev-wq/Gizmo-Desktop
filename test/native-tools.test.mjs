@@ -54,7 +54,7 @@ test("native declarations retain required fields, types and nested edit schemas"
   assert.deepEqual(edit.properties.edits.items.required, ["target", "replacement"]);
   assert.deepEqual(tools.find((tool) => tool.name === "set_goal_plan").schema.properties.steps.items.required, ["text"]);
   assert.deepEqual(tools.find((tool) => tool.name === "skydive_run").schema.properties.execution_mode.enum,
-    ["act", "guide", "dry_run"]);
+    ["act"]);
 });
 
 test("OpenAI-compatible streaming calls replay multiple results using tool roles", async () => {

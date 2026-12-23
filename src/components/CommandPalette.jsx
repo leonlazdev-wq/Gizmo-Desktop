@@ -83,7 +83,7 @@ export default function CommandPalette({
       },
       {
         id: "wake-voice",
-        label: 'Toggle "Hey Gizmo" Voice Listening',
+        label: "Toggle voice dictation",
         group: "Capabilities",
         hint: "Ctrl+Shift+G",
         icon: Microphone,

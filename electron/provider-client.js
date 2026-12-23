@@ -285,14 +285,28 @@ async function probeLocalRuntimes(settings, status) {
   const llamaBase = cleanBaseUrl(settings.llamaServerUrl);
   const lmsBase = cleanBaseUrl(settings.lmStudioUrl);
 
-  const [ollamaRes, llamaRes, lmsRes] = await Promise.all([
+  const [ollamaRes, ollamaLoadedRes, llamaRes, lmsRes] = await Promise.all([
     ollamaBase ? probeJson(`${ollamaBase}/api/tags`, {}, 2000) : Promise.resolve(null),
+    ollamaBase ? probeJson(`${ollamaBase}/api/ps`, {}, 2000) : Promise.resolve(null),
     llamaBase ? probeJson(`${llamaBase}/v1/models`, {}, 2000) : Promise.resolve(null),
     lmsBase ? probeJson(`${lmsBase}/v1/models`, {}, 2000) : Promise.resolve(null),
   ]);
 
   if (ollamaRes?.ok && Array.isArray(ollamaRes.data?.models)) {
-    status.ollama = { online: true, detail: `${ollamaRes.data.models.length} models` };
+    const loadedStatusKnown = ollamaLoadedRes?.ok && Array.isArray(ollamaLoadedRes.data?.models);
+    const loadedNames = new Set(
+      (loadedStatusKnown ? ollamaLoadedRes.data.models : [])
+        .flatMap((model) => [model?.name, model?.model])
+        .filter(Boolean)
+        .map((name) => String(name).toLowerCase()),
+    );
+    const loadedCount = loadedStatusKnown ? ollamaLoadedRes.data.models.length : null;
+    status.ollama = {
+      online: true,
+      detail: loadedStatusKnown
+        ? `${ollamaRes.data.models.length} available · ${loadedCount} loaded`
+        : `${ollamaRes.data.models.length} available · load state unknown`,
+    };
     localGroups.push({
       id: "ollama",
       label: "Local PC · Ollama",
@@ -303,6 +317,8 @@ async function probeLocalRuntimes(settings, status) {
         label: m.name,
         provider: "ollama",
         vision: looksVisionCapable(m.name),
+        loaded: loadedStatusKnown ? loadedNames.has(String(m.name || m.model || "").toLowerCase()) : null,
+        loadedKnown: loadedStatusKnown,
       })),
     });
   }
@@ -340,6 +356,37 @@ async function probeLocalRuntimes(settings, status) {
   }
 
   return localGroups;
+}
+
+async function getLocalRuntimeStatus(settings = {}) {
+  const provider = String(settings.activeProvider || "").toLowerCase();
+  if (!["ollama", "llama", "lmstudio"].includes(provider)) return { local: false };
+  const status = {
+    ollama: { online: false, detail: "" },
+    llama: { online: false, detail: "" },
+    lmstudio: { online: false, detail: "" },
+  };
+  const groups = await probeLocalRuntimes(settings, status);
+  const selectedModel = String(settings.activeModel || "").toLowerCase();
+  const model = groups.flatMap((group) => group.models || [])
+    .find((item) => item.provider === provider && String(item.id || "").toLowerCase() === selectedModel);
+  let state = status[provider]?.online ? "Runtime online" : "Runtime offline";
+  if (provider === "ollama") {
+    if (!status.ollama.online) state = "Ollama offline";
+    else if (model?.loaded === true) state = "Loaded in memory";
+    else if (model?.loadedKnown) state = "Available · not loaded";
+    else state = "Load state unknown";
+  } else if (status[provider]?.online) {
+    state = model ? "Loaded" : "Selected model not reported by runtime";
+  }
+  return {
+    local: true,
+    provider,
+    model: settings.activeModel || "",
+    online: Boolean(status[provider]?.online),
+    loaded: provider === "ollama" ? model?.loaded ?? null : Boolean(model),
+    state,
+  };
 }
 
 function buildNvidiaGroup({ settings, customModels, serverNvidiaConfigured, serverNvidiaModels, status }) {
@@ -1827,6 +1874,7 @@ module.exports = {
   checkGizmoAuth,
   syncKeysToGizmoWeb,
   discoverModels,
+  getLocalRuntimeStatus,
   loadGizmoLocalModel,
   chatCompletion,
 };

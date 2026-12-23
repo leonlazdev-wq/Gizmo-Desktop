@@ -8,7 +8,7 @@ import SkillsDrawer from "./components/SkillsDrawer";
 import SettingsModal from "./components/SettingsModal";
 import LoginModal from "./components/LoginModal";
 import CommandPalette from "./components/CommandPalette";
-import { VoiceWakeController } from "./lib/wakeword.mjs";
+import { VoiceWakeController, appendDictatedText } from "./lib/wakeword.mjs";
 
 const StudioInspector = lazy(() => import("./components/StudioInspector"));
 const SkydivePanel = lazy(() => import("./components/SkydivePanel"));
@@ -86,10 +86,14 @@ export default function App() {
 
   // Composer / chat stream state
   const [input, setInput] = useState("");
+  const inputRef = useRef("");
+  const dictationBaseRef = useRef("");
+  const dictationDraftRef = useRef("");
   const [busy, setBusy] = useState(false);
   const [streamingText, setStreamingText] = useState("");
   const [streamingThinking, setStreamingThinking] = useState("");
   const [streamingTools, setStreamingTools] = useState([]);
+  const [streamingStatus, setStreamingStatus] = useState("");
   const [pendingToolApproval, setPendingToolApproval] = useState(null);
   const activeReqRef = useRef(null);
   const selectedSkillsRef = useRef([]);
@@ -102,13 +106,13 @@ export default function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [mediaOpen, setMediaOpen] = useState(false);
 
-  // Voice "Hey Gizmo" & Skydive state
+  // Voice dictation & Skydive state
   const voiceRef = useRef(null);
   const [wakeListening, setWakeListening] = useState(false);
-  const [wakeAwake, setWakeAwake] = useState(false);
   const [wakeError, setWakeError] = useState("");
   const [audioLevel, setAudioLevel] = useState(0);
   const [lastTranscript, setLastTranscript] = useState("");
+  const [dictationUpdate, setDictationUpdate] = useState({ text: "", revision: 0 });
   const [skydiveState, setSkydiveState] = useState({
     active: false,
     running: false,
@@ -121,6 +125,18 @@ export default function App() {
     replySuggestions: [],
     events: [],
   });
+
+  useEffect(() => {
+    inputRef.current = input;
+  }, [input]);
+
+  const updateComposerInput = useCallback((nextValue) => {
+    const text = String(nextValue || "");
+    dictationBaseRef.current = "";
+    dictationDraftRef.current = "";
+    inputRef.current = text;
+    setInput(text);
+  }, []);
 
   const activeSession =
     sessions.find((s) => s.id === activeSessionId) || sessions[0] || null;
@@ -345,6 +361,9 @@ export default function App() {
 
       if (evt.type === "round_start") {
         setStreamingText("");
+        setStreamingStatus("Thinking through the next step…");
+      } else if (evt.type === "agent_status") {
+        setStreamingStatus(evt.message || "Working on the requested task…");
       } else if (evt.type === "skills_selected") {
         selectedSkillsRef.current = Array.isArray(evt.skills) ? evt.skills : [];
       } else if (evt.type === "skill_read" && evt.skill) {
@@ -356,8 +375,10 @@ export default function App() {
       } else if (evt.type === "round_text") {
         setStreamingText(evt.text || "");
       } else if (evt.type === "thinking") {
+        setStreamingStatus("Model is thinking…");
         setStreamingThinking((prev) => prev + (evt.token || ""));
       } else if (evt.type === "token") {
+        setStreamingStatus("Writing response…");
         setStreamingText((prev) => prev + (evt.token || ""));
       } else if (evt.type === "browser_activated") {
         setBrowserState((prev) => ({
@@ -443,8 +464,10 @@ export default function App() {
         setInspectorTab("git");
         setInspectorOpen(true);
       } else if (evt.type === "tool_approval_required") {
+        setStreamingStatus("Waiting for your approval…");
         setPendingToolApproval(evt.call);
       } else if (evt.type === "tool_start") {
+        setStreamingStatus(`Running ${evt.call?.tool || "tool"}…`);
         setPendingToolApproval(null);
         setStreamingTools((prev) => [...prev, evt.call]);
         if (
@@ -479,6 +502,7 @@ export default function App() {
           ...call, output: { ...call.output, [evt.stream]: ((call.output?.[evt.stream] || "") + evt.text).slice(-16000) },
         } : call));
       } else if (evt.type === "tool_result") {
+        setStreamingStatus("Reviewing the tool result…");
         setPendingToolApproval(null);
         setStreamingTools((prev) =>
           prev.map((c) => (c.id === evt.call.id ? evt.call : c)),
@@ -497,7 +521,13 @@ export default function App() {
           setInspectorOpen(true);
         }
       } else if (evt.type === "done" || evt.type === "error") {
+        const provider = String(settings?.activeProvider || "").toLowerCase();
+        const localModel =
+          ["ollama", "llama", "lmstudio"].includes(provider) ||
+          (provider === "gizmo" && String(settings?.activeModel || "").startsWith("local:"));
+        if (localModel) refreshModels().catch(() => {});
         setBusy(false);
+        setStreamingStatus("");
         setPendingToolApproval(null);
         activeReqRef.current = null;
         setSessions((prev) => {
@@ -528,7 +558,7 @@ export default function App() {
         setStreamingTools([]);
       }
     },
-    [activeSessionId, settings?.activeProvider, settings?.activeModel, settings?.effort],
+    [activeSessionId, settings?.activeProvider, settings?.activeModel, settings?.effort, refreshModels],
   );
 
   // Subscribe to chat:event (and agent:event if exposed by preload)
@@ -684,30 +714,50 @@ export default function App() {
   }, []);
 
   const toggleWake = useCallback(
-    (forceDirect = false) => {
+    () => {
       if (voiceRef.current?.running) {
         voiceRef.current.stop();
+        dictationBaseRef.current = "";
+        dictationDraftRef.current = "";
         return;
       }
       const ctrl = new VoiceWakeController({
-        wakeWord: settings?.skydive?.wakeWord || "hey gizmo",
-        onTranscript: (txt) => setLastTranscript(txt),
+        onTranscript: (txt, final) => {
+          setLastTranscript(txt);
+          const interim = String(txt || "").trim();
+          if (final || !interim || mode === "skydive") return;
+          if (!dictationDraftRef.current) dictationBaseRef.current = inputRef.current;
+          dictationDraftRef.current = interim;
+          const preview = appendDictatedText(dictationBaseRef.current, interim);
+          inputRef.current = preview;
+          setInput(preview);
+        },
         onLevel: (lvl) => setAudioLevel(lvl),
         onState: (st) => {
           setWakeListening(Boolean(st.active));
-          setWakeAwake(Boolean(st.awake));
           setWakeError(st.error || "");
         },
         onCommand: (cmd) => {
-          setLastTranscript(cmd);
-          setSkydiveEnabled(true);
-          startSkydive(cmd);
+          const text = String(cmd || "").trim();
+          if (!text) return;
+          setLastTranscript(text);
+          setDictationUpdate((prev) => ({ text, revision: prev.revision + 1 }));
+          if (mode !== "skydive") {
+            const base = dictationDraftRef.current ? dictationBaseRef.current : inputRef.current;
+            const committed = appendDictatedText(base, text);
+            dictationBaseRef.current = "";
+            dictationDraftRef.current = "";
+            inputRef.current = committed;
+            setInput(committed);
+          }
         },
       });
       voiceRef.current = ctrl;
-      ctrl.start({ requireWakeWord: !forceDirect });
+      dictationBaseRef.current = "";
+      dictationDraftRef.current = "";
+      ctrl.start({ requireWakeWord: false });
     },
-    [settings?.skydive?.wakeWord, startSkydive],
+    [mode],
   );
 
   const handleNewSession = useCallback(() => {
@@ -780,18 +830,18 @@ export default function App() {
 
     if (text.toLowerCase().startsWith("/skydive ")) {
       const goal = text.slice(9).trim();
-      setInput("");
+      updateComposerInput("");
       setSkydiveEnabled(true);
       if (goal) startSkydive(goal);
       return;
     }
     if (text.toLowerCase() === "/fast") {
-      setInput("");
+      updateComposerInput("");
       await updateSettings({ agent: { speedMode: "fast" } });
       return;
     }
     if (text.toLowerCase() === "/human") {
-      setInput("");
+      updateComposerInput("");
       await updateSettings({ agent: { speedMode: "human" } });
       return;
     }
@@ -814,9 +864,10 @@ export default function App() {
       text = `DEEP RESEARCH: Use browser_research / web_search to gather authoritative sources, then save a structured report with citations via create_artifact.\n\nTopic: ${text.slice(10).trim()}`;
     }
 
-    setInput("");
+    updateComposerInput("");
     setAttachments([]);
     setBusy(true);
+    setStreamingStatus("Preparing your request…");
     setStreamingText("");
     setStreamingThinking("");
     setStreamingTools([]);
@@ -966,14 +1017,14 @@ export default function App() {
                     settings={settings}
                     onSaveSettings={updateSettings}
                     wakeListening={wakeListening}
-                    wakeAwake={wakeAwake}
                     wakeError={wakeError}
                     lastTranscript={lastTranscript}
                     audioLevel={audioLevel}
                     onOpenHud={() => window.gizmo?.openSkydiveHud?.({
                       minimizeMain: true, startListening: false, focusInput: true,
                     })}
-                    onToggleWake={() => toggleWake(false)}
+                    onToggleWake={toggleWake}
+                    dictationUpdate={dictationUpdate}
                     skydiveState={skydiveState}
                     onStartSkydive={startSkydive}
                     onStopSkydive={() => window.gizmo?.skydiveStop()}
@@ -1005,6 +1056,7 @@ export default function App() {
                     streamingText={streamingText}
                     streamingThinking={streamingThinking}
                     streamingTools={streamingTools}
+                    streamingStatus={streamingStatus}
                     pendingToolApproval={pendingToolApproval}
                     onApproveTool={async (approved, alwaysAllow = false) => {
                       setPendingToolApproval(null);
@@ -1017,11 +1069,15 @@ export default function App() {
                     onQuickPrompt={(p) => sendMessage(p)}
                     onLoadModel={(model) => window.gizmo.loadGizmoLocalModel(model)}
                     reducedMotion={reducedMotion}
+                    activeProvider={settings?.activeProvider}
+                    activeModel={settings?.activeModel}
+                    modelGroups={modelGroups}
+                    modelStatus={modelStatus}
                   />
                   <Composer
                     mode={mode}
                     value={input}
-                    onChange={setInput}
+                    onChange={updateComposerInput}
                     onSend={() => sendMessage()}
                     onStop={() => window.gizmo?.abortChat()}
                     busy={busy}
@@ -1046,7 +1102,8 @@ export default function App() {
                     onOpenLogin={() => setLoginOpen(true)}
                     wakeListening={wakeListening}
                     audioLevel={audioLevel}
-                    onToggleWake={() => toggleWake(false)}
+                    onToggleWake={toggleWake}
+                    dictationRevision={dictationUpdate.revision}
                     skydiveEnabled={skydiveEnabled}
                     onToggleSkydive={(next) => {
                       const willEnable =
@@ -1127,7 +1184,7 @@ export default function App() {
                           browserState={browserState}
                           skydiveState={skydiveState}
                           wakeListening={wakeListening}
-                          onToggleWake={() => toggleWake(false)}
+                          onToggleWake={toggleWake}
                           onStartSkydive={startSkydive}
                           onStopSkydive={() => window.gizmo?.skydiveStop()}
                           onApproveSkydive={(approved) =>
@@ -1156,7 +1213,7 @@ export default function App() {
           switchMode,
           pickWorkspace: handlePickWorkspace,
           newSession: handleNewSession,
-          toggleWake: () => toggleWake(false),
+          toggleWake,
           openSkills: () => setSkillsOpen(true),
           openSettings: () => setSettingsOpen(true),
           openLogin: () => setLoginOpen(true),

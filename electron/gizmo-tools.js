@@ -1019,11 +1019,11 @@ const SKYDIVE_TOOL_DEFINITIONS = [
     category: "skydive",
     mutates: true,
     description:
-      "Start a real-time visual desktop control run ('Hey Gizmo' Skydive) to see and operate desktop apps or browsers.",
+      "Start a real-time visual desktop control run ('Hey Gizmo' Skydive) that can inspect the screen, click/type/draw, open websites in browser tabs, search the web, and navigate browser pages.",
     whenToUse: "Use ONLY when Skydive is enabled or the user asks you to control their desktop screen directly.",
     params: {
       goal: "clear desktop goal",
-      execution_mode: "act|guide|dry_run? (default act)",
+      execution_mode: "act? (Skydive uses one unified action-and-drawing mode)",
       typing_speed: "fast|human? (default fast)",
     },
   },

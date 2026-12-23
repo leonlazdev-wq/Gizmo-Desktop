@@ -33,6 +33,7 @@ const {
   checkGizmoAuth,
   syncKeysToGizmoWeb,
   discoverModels,
+  getLocalRuntimeStatus,
   loadGizmoLocalModel,
   cleanBaseUrl,
   gizmoHeaders,
@@ -44,7 +45,7 @@ const { LocalWhisperServer } = require("./skydive/local-whisper-server");
 const { ReplyWatcher } = require("./skydive/reply-watcher");
 const { createScreenReplyService } = require("./skydive/screen-replies");
 const { createPortalTokenStore } = require("./skydive/portal-token");
-const { attachHudPersistence } = require("./skydive/hud-window-state");
+const { attachHudPersistence, getHudTopCenterBounds } = require("./skydive/hud-window-state");
 const { resolveSkydiveMode } = require("./skydive/execution-mode");
 const { createGizmoWebWindow } = require("./gizmo-web-window");
 
@@ -121,11 +122,12 @@ function handleDeepLink(rawUrl) {
 function createOverlayWindow() {
   if (overlayWindow && !overlayWindow.isDestroyed()) return overlayWindow;
   const primary = screen.getPrimaryDisplay();
+  const bounds = primary.bounds;
   overlayWindow = new BrowserWindow({
-    x: primary.bounds.x,
-    y: primary.bounds.y,
-    width: primary.bounds.width,
-    height: primary.bounds.height,
+    x: bounds.x,
+    y: bounds.y,
+    width: bounds.width,
+    height: bounds.height,
     transparent: true,
     frame: false,
     resizable: false,
@@ -140,8 +142,11 @@ function createOverlayWindow() {
       nodeIntegration: false,
     },
   });
+  const overlay = overlayWindow;
   overlayWindow.setIgnoreMouseEvents(true, { forward: true });
   overlayWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  try { overlayWindow.setAlwaysOnTop(true, "screen-saver"); } catch { overlayWindow.setAlwaysOnTop(true); }
+  attachHudPersistence(overlay, { isCurrent: () => overlayWindow === overlay });
   overlayWindow.loadFile(path.join(__dirname, "overlay.html"));
   overlayWindow.on("closed", () => {
     overlayWindow = null;
@@ -152,22 +157,19 @@ function createOverlayWindow() {
 function createSkydiveHudWindow() {
   if (skydiveHudWindow && !skydiveHudWindow.isDestroyed()) return skydiveHudWindow;
   const primary = screen.getPrimaryDisplay();
-  const hudWidth = 640;
-  const hudHeight = skydiveHudReplyExpanded ? 330 : 148;
-  const x = Math.round(primary.workArea.x + (primary.workArea.width - hudWidth) / 2);
-  const y = Math.round(primary.workArea.y + primary.workArea.height - hudHeight - 16);
+  const hudWidth = 700;
+  const hudHeight = skydiveHudReplyExpanded ? 380 : 170;
+  const bounds = getHudTopCenterBounds(primary, hudWidth, hudHeight);
 
   skydiveHudWindow = new BrowserWindow({
-    x,
-    y,
-    width: hudWidth,
-    height: hudHeight,
+    ...bounds,
     transparent: true,
     frame: false,
     resizable: false,
     skipTaskbar: true,
     hasShadow: false,
     alwaysOnTop: true,
+    focusable: true,
     icon: fs.existsSync(APP_ICON_PATH) ? APP_ICON_PATH : undefined,
     webPreferences: {
       preload: path.join(__dirname, "skydive-hud-preload.js"),
@@ -181,6 +183,7 @@ function createSkydiveHudWindow() {
     isClosing: () => skydiveHudClosing,
   });
   skydiveHudWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  try { skydiveHudWindow.setAlwaysOnTop(true, "screen-saver"); } catch { skydiveHudWindow.setAlwaysOnTop(true); }
   skydiveHudWindow.loadFile(path.join(__dirname, "skydive-hud.html"));
   skydiveHudWindow.on("closed", () => {
     const wasCurrent = skydiveHudWindow === hud;
@@ -199,14 +202,9 @@ function setSkydiveHudReplyExpanded(expanded) {
   skydiveHudReplyExpanded = Boolean(expanded);
   if (!skydiveHudWindow || skydiveHudWindow.isDestroyed()) return { ok: true, expanded: skydiveHudReplyExpanded };
   const primary = screen.getPrimaryDisplay();
-  const width = 640;
-  const height = skydiveHudReplyExpanded ? 330 : 148;
-  skydiveHudWindow.setBounds({
-    x: Math.round(primary.workArea.x + (primary.workArea.width - width) / 2),
-    y: Math.round(primary.workArea.y + primary.workArea.height - height - 16),
-    width,
-    height,
-  }, false);
+  const width = 700;
+  const height = skydiveHudReplyExpanded ? 380 : 170;
+  skydiveHudWindow.setBounds(getHudTopCenterBounds(primary, width, height), false);
   return { ok: true, expanded: skydiveHudReplyExpanded };
 }
 
@@ -219,6 +217,16 @@ function isSkydiveHudVisible() {
 function openSkydiveHud({ minimizeMain = true, mode, startListening = true, focusInput = false, source = "app" } = {}) {
   const selectedMode = mode || loadSettings().skydive?.executionMode || "act";
   const hud = createSkydiveHudWindow();
+  // Keep overlay+HUD always on top and visible
+  createOverlayWindow();
+  if (overlayWindow && !overlayWindow.isDestroyed()) {
+    const bounds = screen.getPrimaryDisplay().bounds;
+    overlayWindow.setBounds(bounds, false);
+    try { overlayWindow.setAlwaysOnTop(true, "screen-saver"); } catch { overlayWindow.setAlwaysOnTop(true); }
+    overlayWindow.showInactive();
+  }
+  hud.setBounds(getHudTopCenterBounds(screen.getPrimaryDisplay(), 700, skydiveHudReplyExpanded ? 380 : 170), false);
+  try { hud.setAlwaysOnTop(true, "screen-saver"); } catch { hud.setAlwaysOnTop(true); }
   sendOverlayCommand({ type: "edge_glow", active: true });
   if (minimizeMain && mainWindow && !mainWindow.isDestroyed() && !mainWindow.isMinimized()) {
     try {
@@ -271,7 +279,9 @@ function sendOverlayCommand(cmd) {
     }
     const win = createOverlayWindow();
     if (win && !win.isDestroyed()) {
-      win.showInactive();
+      if (!win.isVisible()) win.showInactive();
+      try { win.setAlwaysOnTop(true, "screen-saver"); } catch { win.setAlwaysOnTop(true); }
+      win.moveTop();
       if (win.webContents.isLoading()) {
         win.webContents.once("did-finish-load", () => {
           if (!win.isDestroyed()) win.webContents.send("skydive:overlay", cmd);
@@ -345,7 +355,7 @@ function createTray() {
     const rawIcon = nativeImage.createFromPath(chosenIconPath);
     const trayIcon = rawIcon.isEmpty() ? rawIcon : rawIcon.resize({ width: 20, height: 20 });
     tray = new Tray(trayIcon);
-    tray.setToolTip('Gizmo Desktop — Press Ctrl+Shift+G for "Hey Gizmo"');
+    tray.setToolTip("Gizmo Desktop — Press Ctrl+Shift+G to dictate a Skydive command");
     const showAndMode = (mode) => {
       if (!mainWindow || mainWindow.isDestroyed()) createMainWindow();
       if (mainWindow.isMinimized()) mainWindow.restore();
@@ -381,6 +391,22 @@ function createTray() {
 }
 
 app.whenReady().then(() => {
+  const repositionSkydiveWindows = () => {
+    const primary = screen.getPrimaryDisplay();
+    if (skydiveHudWindow && !skydiveHudWindow.isDestroyed()) {
+      skydiveHudWindow.setBounds(
+        getHudTopCenterBounds(primary, 700, skydiveHudReplyExpanded ? 380 : 170), false,
+      );
+      try { skydiveHudWindow.setAlwaysOnTop(true, "screen-saver"); } catch { skydiveHudWindow.setAlwaysOnTop(true); }
+    }
+    if (overlayWindow && !overlayWindow.isDestroyed()) {
+      overlayWindow.setBounds(primary.bounds, false);
+      try { overlayWindow.setAlwaysOnTop(true, "screen-saver"); } catch { overlayWindow.setAlwaysOnTop(true); }
+    }
+  };
+  screen.on("display-added", repositionSkydiveWindows);
+  screen.on("display-removed", repositionSkydiveWindows);
+  screen.on("display-metrics-changed", repositionSkydiveWindows);
   try {
     const { session } = require("electron");
     const allowedPermissions = new Set([
@@ -1047,6 +1073,7 @@ ipcMain.handle("gizmoAgent:stop", async () => {
 // ── IPC: Skydive ("Hey Gizmo") Desktop Control ───────────────────────────────
 
 ipcMain.handle("skydive:capabilities", () => desktopDriver.getCapabilities());
+ipcMain.handle("skydive:modelStatus", () => getLocalRuntimeStatus(loadSettings()));
 ipcMain.handle("skydive:startupStatus", () => skydiveHotkeys.status());
 ipcMain.handle("skydive:voiceReady", async () => {
   try {

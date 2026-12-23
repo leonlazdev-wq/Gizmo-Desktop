@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld("skydiveHud", {
   clearDrawings: () => ipcRenderer.invoke("skydive:clearDrawings"),
   closeHud: (restoreMain = true) => ipcRenderer.invoke("skydive:closeHud", { restoreMain }),
   getSettings: () => ipcRenderer.invoke("settings:get"),
+  getModelStatus: () => ipcRenderer.invoke("skydive:modelStatus"),
   voiceReady: () => ipcRenderer.invoke("skydive:voiceReady"),
   voiceTranscribe: (wav) => ipcRenderer.invoke("skydive:voiceTranscribe", wav),
   watchReplies: (enabled) => ipcRenderer.invoke("skydive:replyWatch", enabled),

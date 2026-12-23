@@ -1152,7 +1152,7 @@ export default function StudioInspector({
                           color: "var(--text-muted)",
                         }
                   }
-                  title="Toggle Hey Gizmo voice wake"
+                  title="Toggle voice dictation"
                 >
                   <Microphone size={12} weight={wakeListening ? "fill" : "regular"} />
                 </button>

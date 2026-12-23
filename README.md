@@ -7,9 +7,11 @@
 - **Code Mode** — Open any local repository, browse files, inspect live Git diffs, run terminal commands, and let Gizmo read, edit, and test your codebase directly.
 - **Work Mode** — Distraction-free writing, research, scratchpad canvas, markdown export, and full Gizmo Server web tools.
 - **Agent Mode** — Built-in autonomous browser control connected to your Gizmo Server, with **Fast Mode (instant)** and **Human Mode (paced)** typing toggles.
-- **Gizmo Skydive (`"Hey Gizmo"`)** — Real-time visual desktop control powered by [Opensky](https://github.com/saadkamal/opensky)'s MIT-licensed Linux (GNOME Wayland / X11 / Hyprland) and Windows native input engine:
-  - Say **"Hey Gizmo"** or press `Ctrl+Shift+G` from anywhere.
-  - **Act**, **Guide** (visual pointer & highlights only), and **Dry Run** modes.
+- **Gizmo Skydive** — Real-time visual desktop control powered by [Opensky](https://github.com/saadkamal/opensky)'s MIT-licensed Linux (GNOME Wayland / X11 / Hyprland) and Windows native input engine:
+  - Press `Ctrl+Shift+G` from anywhere to open the command bar and dictate a task.
+  - One unified mode that can act, guide, draw, and explain within the same task.
+  - Fast browser-tab opening for common websites and direct web searches.
+  - OCR-assisted targeting for visible buttons and links, with coordinate targeting as a fallback.
   - Transparent click-through on-screen pointer, click ripples, target boxes, and live captions.
   - Safety approval gates before destructive / send / purchase / submit actions + `Esc` emergency stop.
 - **Models & Effort** — Connect to your **Gizmo Server** (home GPU + cloud providers), local **Ollama**, **llama.cpp (`llama-server`)**, **LM Studio**, or direct API keys. Switch reasoning **Effort** (`Low` / `Med` / `High` / `Max`) right in the composer.
@@ -22,6 +24,7 @@
 - **Node.js 22.22.2+**
 - On **Linux X11**: `xdotool` (for desktop clicks/typing in Skydive)
 - On **Linux GNOME Wayland**: Python 3 + XDG Desktop Portal (built into GNOME; grant Screen Sharing when prompted)
+- Optional for **Skydive text targeting**: Tesseract OCR available as `tesseract` on `PATH` (for Fedora: `sudo dnf install tesseract`)
 - On **Windows**: Native Win32 input via `koffi` works out of the box
 
 ### Run from source
@@ -68,19 +71,20 @@ If the app fails to start, check `~/.local/state/gizmo-desktop/launch.log` or ru
 ### Start Skydive
 
 - Open **Skydive** in the sidebar and select **Open command bar** to type a task.
-- With Gizmo Desktop running, press **Ctrl+Shift+G** to open or focus the command bar and start voice input.
+- With Gizmo Desktop running, press **Ctrl+Shift+G** to open or focus the command bar and start dictation.
   On macOS, use the configured Command shortcut. The tray menu also opens it.
-- In the Skydive panel, the microphone button listens for the configured wake
-  phrase while it is on. Skydive uses the local multilingual Whisper model for
-  both wake-word and direct command listening, and transcribes partial speech as
-  you talk before submitting a phrase after a short pause.
-- Use the command bar's microphone button to mute or retry voice input. Typing
-  remains available if speech recognition or microphone permission is unavailable.
-- Select **Watch for replies** or say “watch the screen” to monitor for a new
-  incoming message. Skydive shows three reply ideas; focus the reply box and say
-  “type option two” or “send option two”. It only sends after the explicit send
-  command. Reply suggestions follow the detected message language and can include
-  emojis.
+- Microphone buttons transcribe speech into the active command box. You can edit
+  the text before sending it; speech alone does not run a desktop action or chat.
+  In Skydive, press Enter in the command bar or **Launch Skydive** in the panel
+  after reviewing the dictated command.
+- Linux uses the local multilingual Whisper model; Windows and macOS use the
+  system speech-recognition service. Typing remains available if speech
+  recognition or microphone permission is unavailable.
+- Select **Watch for replies** or dictate “watch the screen” and submit it to monitor for a new
+  incoming message. Skydive shows three reply ideas; focus the reply box, dictate
+  “type option two” or “send option two”, then press Enter to confirm. It only
+  sends after the explicit send command. Reply suggestions follow the detected
+  message language and can include emojis.
 - Use **Settings → Skydive & Voice** to change the shortcut. If registration
   fails, the Skydive panel shows the error and any previous shortcut still active.
 

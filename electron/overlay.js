@@ -6,6 +6,9 @@ const edgeGlow = document.getElementById("edge-glow");
 let pointerEl = null;
 let captionEl = null;
 let boxEl = null;
+let statusEl = null;
+let chatEl = null;
+let chatMessages = [];
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -249,15 +252,71 @@ function renderDrawingItem(item) {
 }
 
 function clearPointer() {
-  stage.innerHTML = "";
+  pointerEl?.remove();
+  captionEl?.remove();
+  boxEl?.remove();
   pointerEl = null;
   captionEl = null;
   boxEl = null;
 }
 
+function showStatusText(text) {
+  if (!text) return;
+  if (!statusEl) {
+    statusEl = document.createElement("div");
+    statusEl.className = "gizmo-status-text";
+    stage.appendChild(statusEl);
+  }
+  statusEl.textContent = String(text);
+  statusEl.style.opacity = "1";
+}
+
 function clearDrawings() {
   drawLayer.innerHTML = "";
   textLayer.innerHTML = "";
+  statusEl?.remove();
+  chatEl?.remove();
+  statusEl = null;
+  chatEl = null;
+  chatMessages = [];
+}
+
+function showChatMessage(command) {
+  const role = command.role === "user" ? "user" : "assistant";
+  const text = String(command.text || "").trim();
+  if (!text) return;
+  if (role === "user") chatMessages = [{ role, text: text.slice(0, 320) }];
+  else chatMessages = [...chatMessages, { role, text: text.slice(0, 320) }].slice(-6);
+
+  if (!chatEl) {
+    chatEl = document.createElement("section");
+    chatEl.className = "gizmo-chat";
+    chatEl.setAttribute("aria-live", "polite");
+    const title = document.createElement("div");
+    title.className = "gizmo-chat-title";
+    title.textContent = "Gizmo Skydive";
+    chatEl.appendChild(title);
+    const list = document.createElement("div");
+    list.className = "gizmo-chat-list";
+    chatEl.appendChild(list);
+    stage.appendChild(chatEl);
+  }
+
+  const list = chatEl.querySelector(".gizmo-chat-list");
+  list.replaceChildren();
+  for (const message of chatMessages) {
+    const bubble = document.createElement("div");
+    bubble.className = `gizmo-chat-message ${message.role}`;
+    const label = document.createElement("span");
+    label.className = "gizmo-chat-speaker";
+    label.textContent = message.role === "user" ? "You" : "Gizmo";
+    const body = document.createElement("span");
+    body.className = "gizmo-chat-body";
+    body.textContent = message.text;
+    bubble.append(label, body);
+    list.appendChild(bubble);
+  }
+  list.scrollTop = list.scrollHeight;
 }
 
 function clearAll() {
@@ -279,6 +338,10 @@ if (window.skydiveOverlay) {
       edgeGlow.classList.toggle("active", Boolean(cmd.active));
     } else if (cmd.type === "mark") {
       showMark(cmd);
+    } else if (cmd.type === "status_text") {
+      showStatusText(cmd.text || "");
+    } else if (cmd.type === "chat_message") {
+      showChatMessage(cmd);
     } else if (cmd.type === "draw" && Array.isArray(cmd.items)) {
       for (const item of cmd.items) {
         renderDrawingItem(item);

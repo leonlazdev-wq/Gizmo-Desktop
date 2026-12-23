@@ -9,7 +9,6 @@ const statusDot = document.getElementById("status-dot");
 const statusText = document.getElementById("status-text");
 const modelTag = document.getElementById("model-tag");
 const waveBars = Array.from(document.querySelectorAll("#wave-bars span"));
-const modeButtons = Array.from(document.querySelectorAll(".mode-chip"));
 const approvalBar = document.getElementById("approval-bar");
 const approvalText = document.getElementById("approval-text");
 const btnApprove = document.getElementById("btn-approve");
@@ -19,14 +18,21 @@ const replyMessage = document.getElementById("reply-message");
 const replyList = document.getElementById("reply-list");
 const replyHint = document.getElementById("reply-hint");
 
-let executionMode = "act";
-let modeManuallySelected = false;
 let micEnabled = false;
 let isWorking = false;
 let voiceSession = null;
 let replySuggestions = [];
 let selectedReplyIndex = -1;
 let replyWatchActive = false;
+let dictationBase = "";
+let dictationDraft = "";
+
+function appendDictation(base, addition) {
+  const left = String(base || "").trimEnd();
+  const right = String(addition || "").trim();
+  if (!right) return left;
+  return left ? `${left} ${right}` : right;
+}
 
 function setStatus(text, kind = "listening") {
   statusText.textContent = text;
@@ -99,14 +105,12 @@ async function submitGoal(rawText) {
     setStatus("A task is running. Stop it before starting another.", "working");
     return;
   }
-  executionMode = window.GizmoSkydiveMode.resolveSkydiveMode(cleaned, executionMode, modeManuallySelected);
-  modeButtons.forEach((button) => button.classList.toggle("active", button.dataset.mode === executionMode));
   cmdInput.value = "";
   isWorking = true;
   updateOrbState();
   setStatus(`Starting: ${cleaned}`, "working");
   try {
-    const result = await window.skydiveHud?.run({ goal: cleaned, executionMode });
+    const result = await window.skydiveHud?.run({ goal: cleaned, executionMode: "act" });
     if (!result?.ok) throw new Error(result?.error || "Could not start Skydive.");
   } catch (error) {
     isWorking = false;
@@ -123,7 +127,7 @@ function setReplySelection(index) {
   selectedReplyIndex = index;
   const rows = Array.from(replyList.children);
   rows.forEach((row, i) => row.classList.toggle("selected", i === index));
-  replyHint.textContent = `Selected ${index + 1}. Focus the reply box, then say “type it” or “send it”.`;
+  replyHint.textContent = `Selected ${index + 1}. Focus the reply box, dictate “type it” or “send it”, then press Enter.`;
 }
 
 async function applySuggestedReply(index, send) {
@@ -158,7 +162,7 @@ function showReplySuggestions(event) {
   });
   replyPanel.classList.remove("hidden");
   window.skydiveHud?.setReplyPanelVisible(true);
-  replyHint.textContent = "Focus the reply box, then say “type option two” or “send option two”.";
+  replyHint.textContent = "Focus the reply box, dictate “type option two” or “send option two”, then press Enter.";
   setStatus("New reply suggestions are ready", "listening");
 }
 
@@ -199,7 +203,9 @@ function startSpeechRecognition() {
         else if (!isWorking && state.phase === "starting") setStatus(localWhisper ? "Loading local speech model and microphone…" : "Starting microphone…", "listening");
         else if (state.listening) {
           if (!localWhisper) modelTag.textContent = "System speech recognition";
-          if (!isWorking) setStatus(localWhisper ? "Listening with automatic multilingual detection — speak or switch languages naturally" : "Listening — speak a command or type above", "listening");
+          if (!isWorking) setStatus(localWhisper
+            ? "Listening — dictate, then review or edit the command before sending"
+            : "Listening — speech will be added to the command box", "listening");
         }
         else if (!isWorking && state.phase === "idle") {
           modelTag.textContent = localWhisper ? "Whisper Turbo · Local" : "System speech recognition";
@@ -207,27 +213,28 @@ function startSpeechRecognition() {
         }
       },
       onResult: (event) => {
-        let interim = "";
-        let finalText = "";
+        const interimParts = [];
+        const finalParts = [];
         for (let i = event.resultIndex; i < event.results.length; i++) {
           const piece = event.results[i][0]?.transcript || "";
-          if (event.results[i].isFinal) finalText += piece;
-          else interim += piece;
+          if (event.results[i].isFinal) finalParts.push(piece);
+          else interimParts.push(piece);
         }
-        if (interim.trim() && !isWorking) {
-          cmdInput.value = interim.trim();
-          setStatus(`Hearing: "${interim.trim()}"`, "listening");
+        const interim = interimParts.join(" ").trim();
+        const finalText = finalParts.join(" ").trim();
+        if (finalText) {
+          const base = dictationDraft ? dictationBase : cmdInput.value;
+          dictationBase = "";
+          dictationDraft = "";
+          cmdInput.value = appendDictation(base, finalText);
+          cmdInput.focus();
+          setStatus("Speech added to the command. Review or edit it, then press Enter.", "listening");
         }
-        if (!finalText.trim()) return;
-        const spoken = finalText.trim();
-        cmdInput.value = "";
-        if (/^(?:stop|cancel|abort|never\s*mind)$/i.test(spoken)) {
-          window.skydiveHud?.stop();
-        } else if (/^clear(?:\s+(?:screen|drawings|annotations))?$/i.test(spoken)) {
-          window.skydiveHud?.clearDrawings();
-          setStatus("Cleared screen drawings", "listening");
-        } else {
-          submitGoal(spoken);
+        if (interim.trim()) {
+          if (!dictationDraft) dictationBase = cmdInput.value;
+          dictationDraft = interim;
+          cmdInput.value = appendDictation(dictationBase, dictationDraft);
+          setStatus("Dictating — review or edit the text before sending", "listening");
         }
       },
     });
@@ -237,6 +244,8 @@ function startSpeechRecognition() {
 
 function stopSpeechRecognition() {
   voiceSession?.stop();
+  dictationBase = "";
+  dictationDraft = "";
   micEnabled = false;
   setWaveLevel(0);
 }
@@ -247,15 +256,6 @@ btnMic.addEventListener("click", () => {
 });
 
 btnWatch.addEventListener("click", () => toggleReplyWatch());
-
-modeButtons.forEach((btn) => {
-  btn.addEventListener("click", () => {
-    executionMode = btn.dataset.mode || "act";
-    modeManuallySelected = true;
-    modeButtons.forEach((b) => b.classList.toggle("active", b === btn));
-    setStatus(`Mode: ${executionMode.toUpperCase()} — ready`, micEnabled ? "listening" : "muted");
-  });
-});
 
 cmdForm.addEventListener("submit", (e) => {
   e.preventDefault();
@@ -305,9 +305,21 @@ window.addEventListener("keydown", (e) => {
 if (window.skydiveHud) {
   window.skydiveHud.getSettings?.().then((s) => {
     if (s?.activeModel) {
-      const short = String(s.activeModel).split(":").slice(-1)[0];
+      const short = String(s.activeModel).split(/[\\/]/).slice(-1)[0];
       modelTag.textContent = short.slice(0, 26);
+      modelTag.title = `${s.activeProvider || "Model"} · ${s.activeModel}`;
     }
+  });
+  window.skydiveHud.getModelStatus?.().then((status) => {
+    if (!status?.local) return;
+    const short = String(status.model || status.provider || "Local model").split(/[\\/]/).slice(-1)[0];
+    const state = status.state || (status.online ? "Runtime online" : "Runtime offline");
+    modelTag.textContent = `${short} · ${state}`.slice(0, 34);
+    modelTag.title = `${status.provider} · ${status.model} · ${state}`;
+    modelTag.classList.toggle("model-offline", !status.online);
+    modelTag.classList.toggle("model-loaded", Boolean(status.online && status.loaded));
+  }).catch(() => {
+    // Keep the selected model label visible if a local status probe is unavailable.
   });
 
   window.skydiveHud.onEvent((evt) => {
@@ -358,11 +370,6 @@ if (window.skydiveHud) {
   });
 
   window.skydiveHud.onHudState((state) => {
-    if (state?.mode) {
-      executionMode = state.mode;
-      modeManuallySelected = false;
-      modeButtons.forEach((b) => b.classList.toggle("active", b.dataset.mode === executionMode));
-    }
     if (state?.startListening === true) startSpeechRecognition();
     else if (state?.startListening === false) stopSpeechRecognition();
     if (state?.focusInput) {

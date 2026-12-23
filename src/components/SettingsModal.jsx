@@ -705,14 +705,11 @@ export default function SettingsModal({
                       className="block text-[11px] font-mono uppercase mb-1"
                       style={{ color: "var(--text-muted)" }}
                     >
-                      Wake Phrase
+                      Voice Input
                     </label>
-                    <input
-                      type="text"
-                      value={draft.skydive?.wakeWord || "hey gizmo"}
-                      onChange={(e) => updateNested("skydive", "wakeWord", e.target.value)}
-                      className="gizmo-input w-full rounded-lg px-3 py-2 text-[12.5px]"
-                    />
+                    <p className="rounded-lg border border-white/[0.08] bg-black/20 px-3 py-2 text-[12px] text-zinc-300">
+                      Microphone buttons dictate into the active command box. Speech never runs a task automatically.
+                    </p>
                   </div>
                   <div>
                     <label
@@ -988,7 +985,7 @@ export default function SettingsModal({
               <div className="space-y-2 text-[12.5px]">
                 {[
                   ["Ctrl + K", "Open Instant Command Palette"],
-                  ["Ctrl + Shift + G", 'Wake "Hey Gizmo" Skydive from any app'],
+                  ["Ctrl + Shift + G", "Open Skydive and start dictation from any app"],
                   ["Ctrl + 1 / 2 / 3 / 4 / 5", "Switch Code / Work / Agent / Skydive / Gizmo Hub"],
                   ["Ctrl + N", "Start a new conversation thread"],
                   ["Ctrl + ,", "Open Settings"],

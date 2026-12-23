@@ -3,7 +3,7 @@ const { randomUUID } = require("node:crypto");
 
 const ENUMS = {
   kind: ["markdown", "code", "mermaid", "html"],
-  execution_mode: ["act", "guide", "dry_run"],
+  execution_mode: ["act"],
   typing_speed: ["fast", "human"],
   speed: ["fast", "human"],
 };

@@ -166,7 +166,7 @@ body {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 7px 10px 7px 8px;
+  padding: 7px 10px;
   border-radius: 999px;
   background: rgba(13, 15, 18, 0.92);
   border: 1px solid rgba(34, 211, 238, 0.38);
@@ -175,28 +175,6 @@ body {
     0 0 28px rgba(6, 182, 212, 0.18),
     inset 0 1px 0 rgba(255, 255, 255, 0.07);
   backdrop-filter: blur(22px);
-}
-
-.drag-grip {
-  -webkit-app-region: drag;
-  display: flex;
-  flex-direction: column;
-  gap: 2.5px;
-  padding: 6px 4px 6px 6px;
-  cursor: grab;
-  opacity: 0.45;
-  transition: opacity 0.15s ease;
-}
-
-.drag-grip:hover {
-  opacity: 0.85;
-}
-
-.drag-grip span {
-  width: 3px;
-  height: 3px;
-  border-radius: 999px;
-  background: #94a3b8;
 }
 
 .voice-orb {
@@ -296,34 +274,6 @@ body {
   color: #64748b;
 }
 
-.mode-switch {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 2px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  flex-shrink: 0;
-}
-
-.mode-chip {
-  border: none;
-  background: transparent;
-  color: #94a3b8;
-  font-size: 10.5px;
-  font-weight: 600;
-  padding: 4px 8px;
-  border-radius: 999px;
-  cursor: pointer;
-  transition: background 0.15s ease, color 0.15s ease;
-}
-
-.mode-chip.active {
-  background: rgba(34, 211, 238, 0.18);
-  color: #22d3ee;
-}
-
 .icon-btn {
   width: 28px;
   height: 28px;
@@ -409,4 +359,14 @@ body {
   padding: 2px 7px;
   border-radius: 999px;
   flex-shrink: 0;
+}
+
+.model-tag.model-loaded {
+  color: #86efac;
+  border-color: rgba(74, 222, 128, 0.3);
+}
+
+.model-tag.model-offline {
+  color: #fda4af;
+  border-color: rgba(251, 113, 133, 0.32);
 }

@@ -88,6 +88,31 @@ function formatModelBadge(provider, model) {
   return `${providerLabels[p] || p} · ${m}`;
 }
 
+function getLocalModelState(provider, model, modelGroups, modelStatus) {
+  const p = String(provider || "").toLowerCase();
+  const id = String(model || "");
+  const homeModel = p === "gizmo" && id.startsWith("local:");
+  if (!homeModel && !["ollama", "llama", "lmstudio"].includes(p)) return null;
+
+  const selected = (modelGroups || []).flatMap((group) => group.models || [])
+    .find((item) => item.provider === p && item.id === id);
+  const backend = modelStatus?.[homeModel ? "gizmo" : p];
+  const label = String(selected?.label || id.replace(/^local:/, "") || p);
+  let state = backend?.online ? "Runtime online" : "Runtime offline";
+  if (homeModel && selected?.loaded === true) state = "Loaded on Home PC";
+  else if (homeModel && selected && selected.loaded === false) state = "Available · not loaded";
+  else if (p === "ollama") {
+    if (!backend?.online) state = "Ollama offline";
+    else if (selected?.loaded === true) state = "Loaded in memory";
+    else if (selected?.loadedKnown) state = "Available · not loaded";
+    else state = "Available · load state unknown";
+  } else if (p === "llama" || p === "lmstudio") {
+    if (!backend?.online) state = "Runtime offline";
+    else state = selected ? "Loaded" : "Runtime online · model not reported";
+  }
+  return { label, state, online: Boolean(backend?.online) };
+}
+
 function formatDuration(ms) {
   const n = Number(ms);
   if (!Number.isFinite(n) || n <= 0) return "";
@@ -170,7 +195,7 @@ function getToolMeta(tool) {
 }
 
 function ThinkingBlock({ text, live = false }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(Boolean(live));
   if (!text || !text.trim()) return null;
   const wordCount = text.trim().split(/\s+/).length;
   return (
@@ -552,6 +577,7 @@ export default function ChatView({
   streamingText,
   streamingThinking,
   streamingTools,
+  streamingStatus,
   pendingToolApproval,
   onApproveTool,
   onRevertFile,
@@ -560,6 +586,10 @@ export default function ChatView({
   onQuickPrompt,
   onLoadModel,
   reducedMotion,
+  activeProvider,
+  activeModel,
+  modelGroups,
+  modelStatus,
 }) {
   const bottomRef = useRef(null);
 
@@ -569,6 +599,7 @@ export default function ChatView({
 
   const starters = mode === "code" ? CODE_STARTERS : WORK_STARTERS;
   const activeTool = (streamingTools || []).find((t) => t.status === "running");
+  const localModel = getLocalModelState(activeProvider, activeModel, modelGroups, modelStatus);
 
   if (!messages.length && !busy) {
     return (
@@ -791,11 +822,31 @@ export default function ChatView({
               <span>
                 {activeTool
                   ? `${getToolMeta(activeTool.tool).label}...`
-                  : streamingThinking && !streamingText
-                    ? "Gizmo is thinking..."
-                    : "Gizmo is working..."}
+                  : streamingStatus || (streamingThinking && !streamingText
+                    ? "Gizmo is thinking…"
+                    : streamingText
+                      ? "Gizmo is writing…"
+                      : localModel
+                        ? localModel.online
+                          ? `Waiting for ${localModel.label}…`
+                          : `Connecting to ${localModel.label}…`
+                        : "Waiting for the model…")}
               </span>
             </div>
+            {localModel && (
+              <div
+                role="status"
+                className="ml-6 flex flex-wrap items-center gap-x-2 gap-y-1 text-[10.5px] font-mono"
+                style={{ color: "var(--text-faint)" }}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${localModel.online ? "bg-emerald-400" : "bg-rose-400"}`}
+                />
+                <span>Local model: {localModel.label}</span>
+                <span aria-hidden="true">·</span>
+                <span>{localModel.state}</span>
+              </div>
+            )}
             <div className="gizmo-shimmer-bar w-44" />
 
             {streamingThinking && <ThinkingBlock text={streamingThinking} live />}

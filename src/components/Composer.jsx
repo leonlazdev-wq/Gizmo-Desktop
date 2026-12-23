@@ -116,10 +116,11 @@ export default function Composer({
   onClearAttachments,
   onAttachFiles,
   onCaptureScreen,
-  // Voice wake
+  // Voice dictation
   wakeListening = false,
   audioLevel = 0,
   onToggleWake,
+  dictationRevision = 0,
   reducedMotion = false,
 }) {
   const [plusOpen, setPlusOpen] = useState(false);
@@ -153,6 +154,14 @@ export default function Composer({
       window.removeEventListener("keydown", onKey);
     };
   }, []);
+
+  useEffect(() => {
+    if (!dictationRevision) return;
+    const field = textareaRef.current;
+    if (!field) return;
+    field.focus();
+    field.setSelectionRange(field.value.length, field.value.length);
+  }, [dictationRevision]);
 
   const isSignedIn = Boolean(authState?.authenticated);
   const isAdmin = String(authState?.role || "").toLowerCase() === "admin";
@@ -587,7 +596,7 @@ export default function Composer({
                         Capabilities
                       </div>
 
-                      {/* Skydive ("Hey Gizmo" Desktop Control) */}
+                      {/* Skydive Desktop Control */}
                       <div
                         className={`flex items-center gap-1 rounded-lg px-2 py-1.5 transition-colors ${
                           skydiveEnabled ? "accent-soft border" : "gizmo-row-hover border border-transparent"
@@ -632,7 +641,7 @@ export default function Composer({
                               className="text-[10.5px] truncate"
                               style={{ color: "var(--text-muted)" }}
                             >
-                              &quot;Hey Gizmo&quot; desktop control
+                              Skydive desktop control
                             </div>
                           </div>
                         </button>
@@ -1208,7 +1217,7 @@ export default function Composer({
             <button
               type="button"
               onClick={onToggleWake}
-              title='Voice "Hey Gizmo" (Ctrl+Shift+G)'
+              title="Voice dictation (Ctrl+Shift+G)"
               className={`gizmo-btn flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[12px] ${
                 wakeListening ? "accent-soft" : ""
               }`}

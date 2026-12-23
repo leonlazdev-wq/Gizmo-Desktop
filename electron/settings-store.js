@@ -50,7 +50,7 @@ const DEFAULT_SETTINGS = {
   skydive: {
     wakeWord: "hey gizmo",
     continuousListening: false,
-    executionMode: "act", // act | guide | dry_run
+    executionMode: "act", // Unified action, guidance, and drawing mode
     approvalPolicy: "destructive", // destructive | every_click | auto
     typingSpeed: "fast", // fast | human
     autoMinimize: true,
@@ -144,7 +144,19 @@ function loadRawSettings(baseDir = DATA_DIR) {
   } catch {
     parsed = {};
   }
-  return deepMerge(DEFAULT_SETTINGS, stripSecrets(parsed));
+  const merged = deepMerge(DEFAULT_SETTINGS, stripSecrets(parsed));
+  if (merged.skydive.executionMode !== "act") {
+    merged.skydive.executionMode = "act";
+    try {
+      fs.writeFileSync(filePath, JSON.stringify(merged, null, 2), {
+        encoding: "utf8",
+        mode: 0o600,
+      });
+    } catch {
+      // The in-memory settings remain unified when a legacy profile is read-only.
+    }
+  }
+  return merged;
 }
 
 /** Internal main-process settings INCLUDING decrypted API keys from the encrypted vault. */
@@ -190,6 +202,7 @@ function saveSettings(patch, baseDir = DATA_DIR) {
 
   const filePath = path.join(baseDir, "settings.json");
   const merged = deepMerge(loadRawSettings(baseDir), stripSecrets(input));
+  merged.skydive.executionMode = "act";
   fs.writeFileSync(filePath, JSON.stringify(merged, null, 2), {
     encoding: "utf8",
     mode: 0o600,
