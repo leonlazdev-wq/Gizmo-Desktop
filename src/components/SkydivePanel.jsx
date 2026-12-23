@@ -132,7 +132,7 @@ export default function SkydivePanel({
               </div>
               <div
                 className="rounded-lg border border-white/[0.08] bg-white/[0.02] px-3 py-1.5 font-mono text-[11px] text-zinc-400"
-                title={caps.screenTextReading ? "Visible button and link labels can be targeted by text." : "Install Tesseract OCR to enable label targeting. Coordinate clicks still work."}
+                title={caps.screenTextReading ? "Offline OCR can target visible button and link labels." : "Offline OCR could not start. Coordinate clicks still work."}
               >
                 Text targets: <span className={caps.screenTextReading ? "text-emerald-400" : "text-amber-400"}>
                   {caps.screenTextReading ? "Ready" : "Coordinates only"}

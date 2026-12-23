@@ -48,6 +48,27 @@ function findExecutable(command, env = process.env) {
   return "";
 }
 
+function resolveUnpackedPath(filePath) {
+  const archived = `${path.sep}app.asar${path.sep}`;
+  if (!String(filePath).includes(archived)) return filePath;
+  const unpacked = String(filePath).replace(archived, `${path.sep}app.asar.unpacked${path.sep}`);
+  return fs.existsSync(unpacked) ? unpacked : filePath;
+}
+
+function loadBundledOcr() {
+  try {
+    const { createWorker } = require("tesseract.js");
+    const english = require("@tesseract.js-data/eng");
+    return {
+      createWorker,
+      workerPath: resolveUnpackedPath(require.resolve("tesseract.js/src/worker-script/node/index.js")),
+      langPath: resolveUnpackedPath(english.langPath),
+    };
+  } catch {
+    return null;
+  }
+}
+
 function sleep(ms, signal) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(signal.reason || new Error("Aborted"));
@@ -64,7 +85,7 @@ function sleep(ms, signal) {
 }
 
 class DesktopDriver {
-  constructor({ electronScreen, desktopCapturer, nativeImage, shell, linuxOptions, setHudPointerPassthrough } = {}) {
+  constructor({ electronScreen, desktopCapturer, nativeImage, shell, linuxOptions, setHudPointerPassthrough, bundledOcr } = {}) {
     this.electronScreen = electronScreen || null;
     this.desktopCapturer = desktopCapturer || null;
     this.nativeImage = nativeImage || null;
@@ -76,6 +97,10 @@ class DesktopDriver {
     this._nativeDriver = null;
     this._coordinateSpace = null;
     this._tesseractPath = findExecutable("tesseract");
+    this._bundledOcr = bundledOcr || loadBundledOcr();
+    this._tesseractWorker = null;
+    this._tesseractWorkerPromise = null;
+    this._ocrRuntimeError = "";
     this._screenTextTargets = [];
     this._initPlatformDriver();
   }
@@ -113,7 +138,7 @@ class DesktopDriver {
             : "macOS Quartz",
       driverReady: Boolean(this._linuxDriver || this._nativeDriver),
       driverError: this._driverError || null,
-      screenTextReading: Boolean(this._tesseractPath),
+      screenTextReading: Boolean((this._tesseractPath || this._bundledOcr) && !this._ocrRuntimeError),
     };
   }
 
@@ -123,6 +148,10 @@ class DesktopDriver {
     } catch {
       // The portal may already have ended as the desktop session closes.
     }
+    const worker = this._tesseractWorker;
+    this._tesseractWorker = null;
+    this._tesseractWorkerPromise = null;
+    Promise.resolve(worker?.terminate?.()).catch(() => {});
   }
 
   getDisplaySize() {
@@ -262,12 +291,38 @@ class DesktopDriver {
 
   async readScreenText(shot, signal) {
     this._screenTextTargets = [];
-    if (!this._tesseractPath) {
-      return { available: false, targets: [], reason: "Tesseract OCR is not installed." };
+    if (!this._tesseractPath && !this._bundledOcr) {
+      return { available: false, targets: [], reason: "Offline OCR is unavailable." };
     }
     if (signal?.aborted) throw signal.reason || new Error("Aborted");
     const match = String(shot?.dataUrl || "").match(/^data:image\/(png|jpeg);base64,([A-Za-z0-9+/=]+)$/);
     if (!match) return { available: false, targets: [], reason: "The screenshot format is not supported for OCR." };
+
+    if (!this._tesseractPath) {
+      try {
+        const worker = await this._getBundledOcrWorker();
+        if (signal?.aborted) throw signal.reason || new Error("Aborted");
+        const abortWorker = () => {
+          if (this._tesseractWorker === worker) {
+            this._tesseractWorker = null;
+            this._tesseractWorkerPromise = null;
+            worker.terminate().catch(() => {});
+          }
+        };
+        signal?.addEventListener("abort", abortWorker, { once: true });
+        try {
+          const result = await worker.recognize(Buffer.from(match[2], "base64"), {}, { tsv: true });
+          this._screenTextTargets = parseTesseractTsv(result.data?.tsv, shot.width, shot.height);
+          return { available: true, targets: this._screenTextTargets };
+        } finally {
+          signal?.removeEventListener("abort", abortWorker);
+        }
+      } catch (err) {
+        if (signal?.aborted) throw signal.reason || err;
+        this._ocrRuntimeError = String(err.message || "Offline OCR failed").slice(0, 180);
+        return { available: false, targets: [], reason: this._ocrRuntimeError };
+      }
+    }
 
     const tmpFile = path.join(os.tmpdir(), `gizmo-skydive-ocr-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${match[1] === "jpeg" ? "jpg" : "png"}`);
     try {
@@ -290,6 +345,26 @@ class DesktopDriver {
         // The temporary screenshot is private; best-effort cleanup on every OCR exit.
       }
     }
+  }
+
+  async _getBundledOcrWorker() {
+    if (this._tesseractWorker) return this._tesseractWorker;
+    if (!this._bundledOcr?.createWorker) throw new Error("Bundled OCR could not be loaded.");
+    if (!this._tesseractWorkerPromise) {
+      this._tesseractWorkerPromise = this._bundledOcr.createWorker("eng", 1, {
+        workerPath: this._bundledOcr.workerPath,
+        langPath: this._bundledOcr.langPath,
+        cacheMethod: "none",
+        logger: () => {},
+      }).then((worker) => {
+        this._tesseractWorker = worker;
+        return worker;
+      }).catch((err) => {
+        this._tesseractWorkerPromise = null;
+        throw err;
+      });
+    }
+    return this._tesseractWorkerPromise;
   }
 
   async clickText(requestedText, hintX = 500, hintY = 500, signal) {

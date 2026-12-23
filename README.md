@@ -24,7 +24,7 @@
 - **Node.js 22.22.2+**
 - On **Linux X11**: `xdotool` (for desktop clicks/typing in Skydive)
 - On **Linux GNOME Wayland**: Python 3 + XDG Desktop Portal (built into GNOME; grant Screen Sharing when prompted)
-- Optional for **Skydive text targeting**: Tesseract OCR available as `tesseract` on `PATH` (for Fedora: `sudo dnf install tesseract`)
+- Skydive includes offline English OCR for visible button and link targeting; no system OCR install or network download is needed.
 - On **Windows**: Native Win32 input via `koffi` works out of the box
 
 ### Run from source

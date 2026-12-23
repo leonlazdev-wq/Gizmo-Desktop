@@ -28,6 +28,49 @@ test("screen text OCR groups words into normalized click targets", () => {
   assert.equal(findScreenTextTarget([{ text: "Open", x: 100, y: 100 }, { text: "Open", x: 900, y: 900 }], "Open", 880, 880).x, 900);
 });
 
+test("Skydive OCR runs from the bundled offline worker and reuses it across screenshots", async () => {
+  const { DesktopDriver } = require("../electron/skydive/desktop-driver.js");
+  const calls = [];
+  let terminations = 0;
+  const tsv = [
+    "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext",
+    "5\t1\t1\t1\t1\t1\t350\t190\t120\t40\t96\tSave",
+  ].join("\n");
+  const driver = new DesktopDriver({
+    bundledOcr: {
+      workerPath: "/bundled/worker.js",
+      langPath: "/bundled/lang",
+      createWorker: async (language, mode, options) => {
+        calls.push({ language, mode, options });
+        return {
+          recognize: async (image, _recognizeOptions, output) => {
+            assert.ok(Buffer.isBuffer(image));
+            assert.deepEqual(output, { tsv: true });
+            return { data: { tsv } };
+          },
+          terminate: async () => { terminations++; },
+        };
+      },
+    },
+  });
+  driver._tesseractPath = "";
+  const shot = { dataUrl: "data:image/png;base64,AA==", width: 1000, height: 500 };
+
+  const first = await driver.readScreenText(shot);
+  const second = await driver.readScreenText(shot);
+  driver.close();
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(driver.getCapabilities().screenTextReading, true);
+  assert.equal(first.targets[0].text, "Save");
+  assert.equal(second.targets[0].text, "Save");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].language, "eng");
+  assert.equal(calls[0].options.langPath, "/bundled/lang");
+  assert.equal(calls[0].options.cacheMethod, "none");
+  assert.equal(terminations, 1);
+});
+
 test("Skydive includes OCR labels in the prompt and can click a visible text target", async () => {
   const { SkydiveEngine, parseSkydiveAction } = require("../electron/skydive/engine.js");
   const clicks = [];
@@ -465,6 +508,9 @@ test("Wayland drags hold the portal button through movement and always release i
 test("desktop installer output is separate from renderer files to prevent recursive repackaging", () => {
   const packageJson = JSON.parse(fs.readFileSync(path.join(process.cwd(), "package.json"), "utf8"));
   assert.equal(packageJson.build.directories.output, "release");
+  assert.ok(packageJson.build.asarUnpack.includes("node_modules/tesseract.js/**"));
+  assert.ok(packageJson.build.asarUnpack.includes("node_modules/tesseract.js-core/**"));
+  assert.ok(packageJson.build.asarUnpack.includes("node_modules/@tesseract.js-data/eng/**"));
   const workflow = fs.readFileSync(path.join(process.cwd(), ".github/workflows/release.yml"), "utf8");
   assert.match(workflow, /release\/\*\.AppImage/);
   assert.match(workflow, /release\/\*\.exe/);
