@@ -409,8 +409,7 @@ export default function StudioInspector({
               />
             </div>
             <p className="mt-2 text-[11px]" style={{ color: "var(--text-muted)" }}>
-              Toggle Goal Mode from <code className="font-mono">+</code> or type{" "}
-              <code className="font-mono">/goal</code> for live step tracking.
+              Toggle Goal Mode with <code className="font-mono">+</code> or type <code className="font-mono">/goal</code> to track progress.
             </p>
           </div>
 
@@ -463,7 +462,7 @@ export default function StudioInspector({
                 className="text-[10px] font-mono uppercase tracking-wider"
                 style={{ color: "var(--text-faint)" }}
               >
-                Recent AI File Edits
+                Recent file edits
               </div>
               {recentEdits.slice(0, 4).map((ed, i) => (
                 <div
@@ -526,7 +525,7 @@ export default function StudioInspector({
           <div className="flex flex-1 flex-col items-center justify-center p-6 text-center">
             <FolderOpen size={26} style={{ color: "var(--text-faint)" }} className="mb-2" />
             <div className="text-[12.5px]" style={{ color: "var(--text-muted)" }}>
-              Open a folder to browse &amp; edit files.
+              Open a folder to browse and edit files.
             </div>
             <button
               type="button"
@@ -925,7 +924,7 @@ export default function StudioInspector({
           <textarea
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
-            placeholder="Jot down outlines, pasted quotes, or edit your deliverable here..."
+            placeholder="Write notes or edit your draft..."
             className="gizmo-input flex-1 w-full resize-none rounded-xl p-3 text-[12.5px] leading-relaxed"
           />
         </div>
@@ -1029,10 +1028,10 @@ export default function StudioInspector({
               <div className="p-5 text-center space-y-1.5">
                 <Globe size={24} className="mx-auto opacity-40" style={{ color: "var(--text-muted)" }} />
                 <div className="text-[12px] font-medium" style={{ color: "var(--text-secondary)" }}>
-                  Auto-activates during web tasks
+                  Starts automatically for web tasks
                 </div>
                 <p className="text-[11px] max-w-[26ch] mx-auto" style={{ color: "var(--text-faint)" }}>
-                  When Gizmo tests a web app or performs live research, screenshots, URLs, and console output stream here.
+                  Screenshots, URLs, and console output appear here during web tests and research.
                 </p>
               </div>
             )}

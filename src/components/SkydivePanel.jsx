@@ -114,7 +114,7 @@ export default function SkydivePanel({
                 </span>
               </div>
               <p className="text-[12.5px] text-zinc-400">
-                Use the mic to dictate into the command box, edit the text, then launch it. {localSpeechAvailable ? "Local Whisper Turbo detects languages including English and Swedish." : "System speech recognition is used."}
+                Dictate a task, review the text, then launch it.
               </p>
             </div>
           </div>
@@ -147,12 +147,12 @@ export default function SkydivePanel({
             <div className="text-[12px] font-medium text-zinc-200">{localSpeechAvailable ? "On-device multilingual speech" : "System speech recognition"}</div>
             <div className="mt-0.5 text-[11px] text-zinc-500">
               {!localSpeechAvailable
-                ? "Using the operating system speech service for voice commands."
+                ? "Using system speech recognition."
                 : speechInstalled === null
-                ? "Checking the local model and Vulkan runtime…"
+                ? "Checking local speech setup…"
                 : speechInstalled
-                  ? "Whisper Large-v3 Turbo Q5 · multilingual auto-detection · local Vulkan GPU"
-                  : "Install the local model once to enable multilingual GPU transcription."}
+                  ? "Whisper Turbo · automatic language detection · local GPU"
+                  : "Install the local model for on-device speech."}
             </div>
             {localSpeechAvailable && speechInstalled === false && (
               <code className="mt-1 block text-[10px] text-cyan-300">bash scripts/install-skydive-speech.sh</code>
@@ -162,7 +162,7 @@ export default function SkydivePanel({
             type="button"
             onClick={() => onToggleReplyWatch?.(!skydiveState?.replyWatchActive)}
             className={`gizmo-btn flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[11px] ${skydiveState?.replyWatchActive ? "border-cyan-400/40 bg-cyan-400/10 text-cyan-200" : "border-white/10 bg-white/[0.035] text-zinc-300"}`}
-            title="Watch for newly received messages and suggest three replies"
+            title="Watch for new messages and get three reply suggestions"
           >
             <Eye size={13} weight={skydiveState?.replyWatchActive ? "fill" : "regular"} />
             {skydiveState?.replyWatchActive ? "Watching screen" : "Watch for replies"}
@@ -184,14 +184,14 @@ export default function SkydivePanel({
                 </li>
               ))}
             </ol>
-            <p className="mt-2 text-[10.5px] text-zinc-500">Dictate “type option two” or “send option two” into the command box, review it, then press Launch Skydive.</p>
+            <p className="mt-2 text-[10.5px] text-zinc-500">Say “type option two” or “send option two,” review the draft, then launch Skydive.</p>
           </div>
         )}
 
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.09] p-3">
           <div className="text-[12px] text-zinc-400">
             {startup?.registered
-              ? `Shortcut requested: ${startup.active}`
+              ? `Shortcut active: ${startup.active}`
               : startup?.error || "Open the command bar to type a Skydive task."}
             {startup?.error && startup.active && <div>Previous shortcut still active: {startup.active}</div>}
           </div>
@@ -214,7 +214,7 @@ export default function SkydivePanel({
                 <ShieldCheck size={22} weight="duotone" className="text-amber-300 shrink-0 mt-0.5" />
                 <div>
                   <div className="text-[13.5px] font-semibold text-amber-100">
-                    Approval Required Before Executing
+                    Approval needed
                   </div>
                   <div className="text-[12.5px] text-amber-200/80">
                     {skydiveState.pendingApproval.step.action} —{" "}
@@ -311,7 +311,7 @@ export default function SkydivePanel({
             </div>
 
             <div className="rounded-xl border border-cyan-400/15 bg-cyan-400/[0.035] px-3 py-2 text-[11.5px] text-zinc-300">
-              One Skydive mode: Gizmo can look, guide, draw, and act in the same task.
+              Guide, draw, and act on your screen in one mode.
             </div>
 
             {/* Typing Speed + Auto-Minimize Strip */}
@@ -345,7 +345,7 @@ export default function SkydivePanel({
                   }
                   className="h-3.5 w-3.5 accent-emerald-500"
                 />
-                <span>Step aside</span>
+                <span>Minimize Gizmo while acting</span>
               </label>
             </div>
 
@@ -359,7 +359,7 @@ export default function SkydivePanel({
                 rows={3}
                 value={goal}
                 onChange={(e) => setGoal(e.target.value)}
-                placeholder='Tell Gizmo to click, write essays/emails, open apps, drag, or control your browser...'
+                placeholder='Ask Gizmo to click, type, open apps or sites, and draw on screen...'
                 className="w-full resize-none rounded-xl border border-white/[0.07] bg-black/30 p-3 text-[13px] text-zinc-100 placeholder:text-zinc-500 focus:border-white/[0.2] focus:outline-none"
               />
               <div className="flex flex-wrap gap-1.5">

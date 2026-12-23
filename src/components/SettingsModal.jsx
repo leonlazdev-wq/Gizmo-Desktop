@@ -733,16 +733,16 @@ export default function SettingsModal({
                       className="block text-[11px] font-mono uppercase mb-1"
                       style={{ color: "var(--text-muted)" }}
                     >
-                      Action Approval Safety Policy
+                      Action approval
                     </label>
                     <select
                       value={draft.skydive?.approvalPolicy || "destructive"}
                       onChange={(e) => updateNested("skydive", "approvalPolicy", e.target.value)}
                       className="gizmo-input w-full rounded-lg px-3 py-2 text-[12.5px]"
                     >
-                      <option value="destructive">Ask on destructive / send / buy / submit</option>
+                      <option value="destructive">Ask before destructive actions, messages, purchases, or submissions</option>
                       <option value="every_click">Ask before every action</option>
-                      <option value="auto">Auto-execute all actions</option>
+                      <option value="auto">Run all actions automatically</option>
                     </select>
                   </div>
                   <div>
@@ -750,15 +750,15 @@ export default function SettingsModal({
                       className="block text-[11px] font-mono uppercase mb-1"
                       style={{ color: "var(--text-muted)" }}
                     >
-                      Skydive Typing Speed
+                      Typing speed
                     </label>
                     <select
                       value={draft.skydive?.typingSpeed || "fast"}
                       onChange={(e) => updateNested("skydive", "typingSpeed", e.target.value)}
                       className="gizmo-input w-full rounded-lg px-3 py-2 text-[12.5px]"
                     >
-                      <option value="fast">Fast (Instant lines, no pauses)</option>
-                      <option value="human">Human (Natural speed &amp; pauses)</option>
+                      <option value="fast">Fast (no pauses)</option>
+                      <option value="human">Human-paced</option>
                     </select>
                   </div>
                 </div>
@@ -781,7 +781,7 @@ export default function SettingsModal({
                       className="text-[11.5px]"
                       style={{ color: "var(--text-muted)" }}
                     >
-                      Steps out of the way so Skydive sees and controls the browser or app behind Gizmo.
+                      Minimize Gizmo so Skydive can control the app behind it.
                     </div>
                   </div>
                   <input
@@ -936,8 +936,8 @@ export default function SettingsModal({
                     onChange={(e) => updateNested("appearance", "motion", e.target.value)}
                     className="gizmo-input w-full rounded-lg px-3 py-2 text-[12.5px]"
                   >
-                    <option value="full">Full Spring Animations (Recommended)</option>
-                    <option value="reduced">Reduced Motion (Instant transitions)</option>
+                    <option value="full">Full animations (recommended)</option>
+                    <option value="reduced">Reduced motion (shorter transitions)</option>
                   </select>
                 </div>
 
@@ -959,22 +959,22 @@ export default function SettingsModal({
                     onChange={(e) => updateNested("code", "approvalMode", e.target.value)}
                     className="gizmo-input w-full rounded-lg px-3 py-2 text-[12.5px]"
                   >
-                    <option value="suggest">Suggest (Ask before file edits &amp; shell commands)</option>
-                    <option value="auto_edit">Auto Edit (Edit files automatically, ask before shell)</option>
-                    <option value="full_auto">Full Auto (Edit files &amp; run commands autonomously)</option>
+                    <option value="suggest">Suggest (approve edits and commands)</option>
+                    <option value="auto_edit">Auto-edit (approve shell commands)</option>
+                    <option value="full_auto">Full auto (run edits and commands)</option>
                   </select>
                 </div>
                 <div>
                   <label htmlFor="context-budget" className="block text-[11px] font-mono uppercase tracking-wider mb-2"
                     style={{ color: "var(--text-muted)" }}>
-                    Conversation budget in characters
+                    Context budget (characters)
                   </label>
                   <input id="context-budget" type="number" min="24000" max="240000" step="1000"
                     value={draft.code?.contextBudgetChars ?? 72000}
                     onChange={(e) => updateNested("code", "contextBudgetChars", e.target.value)}
                     className="gizmo-input w-full rounded-lg px-3 py-2 text-[12.5px]" />
                   <p className="mt-2 text-[12px]" style={{ color: "var(--text-muted)" }}>
-                    Lower this for smaller model contexts. The current task and system instructions are always retained.
+                    Reduce this for smaller models; the task and system instructions are kept.
                   </p>
                 </div>
               </div>
@@ -984,13 +984,13 @@ export default function SettingsModal({
             {tab === "shortcuts" && (
               <div className="space-y-2 text-[12.5px]">
                 {[
-                  ["Ctrl + K", "Open Instant Command Palette"],
-                  ["Ctrl + Shift + G", "Open Skydive and start dictation from any app"],
+                  ["Ctrl + K", "Open the command palette"],
+                  ["Ctrl + Shift + G", "Open Skydive dictation from any app"],
                   ["Ctrl + 1 / 2 / 3 / 4 / 5", "Switch Code / Work / Agent / Skydive / Gizmo Hub"],
-                  ["Ctrl + N", "Start a new conversation thread"],
-                  ["Ctrl + ,", "Open Settings"],
+                  ["Ctrl + N", "Start a new chat"],
+                  ["Ctrl + ,", "Open settings"],
                   ["Enter", "Send prompt (Shift+Enter for new line)"],
-                  ["Escape", "Emergency Stop active Skydive desktop control"],
+                  ["Escape", "Stop Skydive immediately"],
                 ].map(([keys, desc]) => (
                   <div
                     key={keys}
@@ -1044,7 +1044,7 @@ export default function SettingsModal({
             className="gizmo-btn flex items-center gap-1.5 rounded-lg accent-bg px-4 py-1.5 text-[12.5px] font-semibold hover:brightness-110 disabled:opacity-50"
           >
             <FloppyDisk size={14} weight="bold" />
-            {saving ? "Encrypting & Saving..." : "Save Settings"}
+            {saving ? "Saving…" : "Save settings"}
           </button>
         </div>
       </motion.div>

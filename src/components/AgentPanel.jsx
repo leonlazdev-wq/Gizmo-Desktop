@@ -48,11 +48,11 @@ export default function AgentPanel({ settings, onSaveSettings }) {
     if (!task.trim() || busy) return;
     setBusy(true);
     addLog(
-      `Dispatching Agent Mode task (${speedMode === "fast" ? "FAST instant" : "HUMAN paced"}): ${task.trim()}`,
+      `Starting task (${speedMode === "fast" ? "fast" : "human-paced"}): ${task.trim()}`,
     );
     const res = await window.gizmo.agentRunTask(task.trim(), speedMode);
     if (res?.ok) {
-      addLog("Browser agent accepted task and is running on Gizmo Server.");
+      addLog("Task sent to the browser agent.");
     } else {
       addLog(`Could not start task: ${res?.error || "Check Gizmo Server login in Settings"}`, false);
     }
@@ -79,10 +79,10 @@ export default function AgentPanel({ settings, onSaveSettings }) {
             </div>
             <div>
               <h1 className="text-lg font-semibold tracking-tight text-zinc-100">
-                Agent Mode · Browser Automation
+                Agent Mode
               </h1>
               <p className="text-[12.5px] text-zinc-400">
-                Drives Gizmo&apos;s autonomous browser engine with batch actions, parallel research, and speed control.
+                Automate browser tasks, research, and forms with Gizmo.
               </p>
             </div>
           </div>
@@ -92,7 +92,7 @@ export default function AgentPanel({ settings, onSaveSettings }) {
             className="flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.03] px-3 py-1.5 text-[12px] text-zinc-300 hover:bg-white/[0.07] transition"
           >
             <ArrowsClockwise size={14} />
-            <span>Refresh Status</span>
+            <span>Refresh status</span>
           </button>
         </div>
 
@@ -110,14 +110,14 @@ export default function AgentPanel({ settings, onSaveSettings }) {
             <div className="flex items-center justify-between mb-1.5">
               <span className="flex items-center gap-2 text-[13.5px] font-semibold">
                 <Lightning size={16} weight="duotone" />
-                Fast Mode (Instant)
+                Fast
               </span>
               {speedMode === "fast" && (
                 <span className="font-mono text-[10px] uppercase tracking-wider">Active</span>
               )}
             </div>
             <p className="text-[12px] opacity-80 leading-relaxed">
-              Instant bulk typing, zero artificial pauses, batch tool execution, and parallel multi-page research.
+              Types instantly and can research several pages in parallel.
             </p>
           </button>
 
@@ -133,14 +133,14 @@ export default function AgentPanel({ settings, onSaveSettings }) {
             <div className="flex items-center justify-between mb-1.5">
               <span className="flex items-center gap-2 text-[13.5px] font-semibold">
                 <Keyboard size={16} weight="duotone" />
-                Human Mode (Paced)
+                Human-paced
               </span>
               {speedMode === "human" && (
                 <span className="font-mono text-[10px] uppercase tracking-wider">Active</span>
               )}
             </div>
             <p className="text-[12px] opacity-80 leading-relaxed">
-              Types at realistic human speed (45–65 WPM) with natural word, clause, and sentence pauses for schoolwork.
+              Types at 45–65 WPM with natural pauses.
             </p>
           </button>
         </div>
@@ -151,13 +151,13 @@ export default function AgentPanel({ settings, onSaveSettings }) {
           className="rounded-2xl border border-white/[0.09] bg-[#121318] p-4 space-y-3"
         >
           <label className="block text-[11px] font-mono uppercase tracking-wider text-zinc-400">
-            Browser Agent Objective
+            Task
           </label>
           <textarea
             rows={3}
             value={task}
             onChange={(e) => setTask(e.target.value)}
-            placeholder="e.g. Open Google Docs, read the worksheet, research the 3 questions in parallel, and fill in the answers..."
+            placeholder="e.g. Open a Google Doc and answer its worksheet questions..."
             className="w-full resize-none rounded-xl border border-white/[0.08] bg-black/30 p-3 text-[13.5px] text-zinc-100 placeholder:text-zinc-500 focus:border-white/[0.2] focus:outline-none"
           />
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -178,7 +178,7 @@ export default function AgentPanel({ settings, onSaveSettings }) {
                 className="flex items-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/15 px-3 py-1.5 text-[12px] font-medium text-rose-200 hover:bg-rose-500/25 transition"
               >
                 <Stop size={13} weight="fill" />
-                Stop Run
+                Stop
               </button>
               <button
                 type="submit"
@@ -186,7 +186,7 @@ export default function AgentPanel({ settings, onSaveSettings }) {
                 className="flex items-center gap-1.5 rounded-lg accent-bg px-4 py-1.5 text-[12.5px] font-semibold text-zinc-950 hover:brightness-110 disabled:opacity-40 transition"
               >
                 <Play size={13} weight="fill" />
-                Run Agent
+                Run task
               </button>
             </div>
           </div>
@@ -195,11 +195,11 @@ export default function AgentPanel({ settings, onSaveSettings }) {
         {/* Activity Feed */}
         <div className="rounded-2xl border border-white/[0.07] bg-[#0e1014] p-4 space-y-2.5">
           <div className="text-[11px] font-mono uppercase tracking-wider text-zinc-500">
-            Session Activity
+            Activity
           </div>
           {logs.length === 0 ? (
             <div className="py-6 text-center text-[12.5px] text-zinc-600">
-              No browser runs dispatched yet in this session.
+              No tasks started yet.
             </div>
           ) : (
             <div className="space-y-1.5 max-h-60 overflow-y-auto">

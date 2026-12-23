@@ -107,7 +107,7 @@ export default function WorkInspector({ messages, skills, artifacts, onOpenSkill
               <FileText size={26} className="text-zinc-600 mb-2" />
               <div className="text-[12.5px] font-medium text-zinc-300">Work Artifacts</div>
               <p className="mt-1 text-[11.5px] text-zinc-500 max-w-[26ch] leading-relaxed">
-                Reports, briefs, study guides, and diagrams created by Gizmo appear here for instant review &amp; export.
+                Gizmo&apos;s reports, briefs, study guides, and diagrams appear here for review and export.
               </p>
             </div>
           ) : (
@@ -150,7 +150,7 @@ export default function WorkInspector({ messages, skills, artifacts, onOpenSkill
           <textarea
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
-            placeholder="Jot down outlines, pasted quotes, or edit your deliverable here..."
+            placeholder="Write notes or edit your draft..."
             className="flex-1 w-full resize-none rounded-xl border border-white/[0.08] bg-white/[0.02] p-3 text-[12.5px] leading-relaxed text-zinc-200 placeholder:text-zinc-600 focus:border-white/[0.18] focus:outline-none"
           />
         )}

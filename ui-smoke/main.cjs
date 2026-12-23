@@ -49,7 +49,7 @@ app.whenReady().then(async () => {
   await js("(() => { const el = document.querySelector('#context-budget'); " +
     "Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, '48000'); " +
     "el.dispatchEvent(new Event('input', { bubbles: true })); })()");
-  await clickButton("Save Settings");
+  await clickButton("Save settings");
   await until("window.gizmo.getSettings().then(s => Number(s.code.contextBudgetChars) === 48000)");
   await until("!document.querySelector('#context-budget')");
   await js("document.querySelector('[aria-label=\"Open composer actions\"]').click()");
@@ -84,9 +84,9 @@ app.whenReady().then(async () => {
   await clickButton("Continue work");
   await until("document.body.innerText.includes('Recovered model successfully.')");
   await clickButton("Gizmo Hub");
-  await until("document.body.innerText.includes('Open the full Gizmo Web App')");
-  await clickButton("Open Gizmo Web App");
-  await until("document.body.innerText.includes('Gizmo Web App opened.')");
+  await until("document.body.innerText.includes('Open Gizmo Web')");
+  await clickButton("Open Gizmo Web");
+  await until("document.body.innerText.includes('Gizmo Web opened.')");
   await until("window.gizmo.getWebAppRequests().then(r => r.length === 1 && r[0] === 'http://127.0.0.1:7861')");
   if (await js("Boolean(document.querySelector('iframe'))")) throw new Error("Gizmo Hub must not frame the public app");
   await clickButton("Gizmo Hub");

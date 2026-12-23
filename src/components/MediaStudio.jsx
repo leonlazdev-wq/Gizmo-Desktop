@@ -195,7 +195,7 @@ export default function MediaStudio({ onClose }) {
                       className="block w-full rounded-lg border bg-transparent p-2" style={{ borderColor: "var(--border-subtle)" }} />
                     <input type="file" multiple accept="image/*,application/pdf,text/plain" onChange={(e) => addQuestionFiles(q, e.target.files)} />
                     {(values[q.id]?.uploads || []).length > 0 && <span className="block text-[11px]" style={{ color: "var(--text-muted)" }}>
-                      {(values[q.id].uploads || []).length} source file(s) attached
+                      {(values[q.id].uploads || []).length} source {(values[q.id].uploads || []).length === 1 ? "file" : "files"} attached
                     </span>}
                     {q.elements?.length > 0 && <div className="grid max-h-28 gap-1 overflow-y-auto">
                       {q.elements.map((option) => <label key={option.value} className="flex items-center gap-2 text-[12px]">
@@ -212,9 +212,11 @@ export default function MediaStudio({ onClose }) {
                     <input type="file" accept={q.accept || "*/*"} multiple={Boolean(q.multiple)}
                       onChange={(e) => addQuestionFiles(q, e.target.files)} />
                     {(q.has_existing || q.existing_count > 0) && <span className="block text-[11px]" style={{ color: "var(--text-muted)" }}>
-                      {q.existing_count ? `${q.existing_count} existing file(s) will be kept unless replaced.` : "An existing file is already attached."}
+                      {q.existing_count ? `${q.existing_count} existing ${Number(q.existing_count) === 1 ? "file" : "files"} will be kept unless replaced.` : "An existing file is already attached."}
                     </span>}
-                    {values[q.id] && <span className="block text-[11px] text-emerald-400">New file selection ready.</span>}
+                    {(Array.isArray(values[q.id]) ? values[q.id].length : Boolean(values[q.id])) > 0 && <span className="block text-[11px] text-emerald-400">
+                      {Array.isArray(values[q.id]) && values[q.id].length > 1 ? "Files selected." : "File selected."}
+                    </span>}
                   </div>
                 ) : (
                   <input value={typeof values[q.id] === "string" || typeof values[q.id] === "number" ? values[q.id] : ""}

@@ -322,8 +322,8 @@ export default function Composer({
 
   const placeholder =
     mode === "code"
-      ? "Ask Gizmo to edit code, inspect files, or click + for tools & /plan..."
-      : "Ask Gizmo to research, draft documents, create artifacts, or click + for tools...";
+      ? "Ask Gizmo to edit code or inspect files. Use + for tools."
+      : "Ask Gizmo to research, draft, or create an artifact. Use + for tools.";
 
   const slashQuery =
     value.startsWith("/") && !value.includes(" ") ? value.toLowerCase() : null;
@@ -546,7 +546,7 @@ export default function Composer({
                   setModelOpen(false);
                   setPlusOpen((o) => !o);
                 }}
-                title="Capabilities, Skills, Files & Screen"
+                title="Tools, skills, files, and screen"
                 aria-label="Open composer actions"
                 aria-expanded={plusOpen}
                 className={`gizmo-btn relative flex h-7 w-7 items-center justify-center rounded-lg border ${
@@ -877,13 +877,13 @@ export default function Composer({
                             className="text-[12px] font-medium"
                             style={{ color: "var(--text-main)" }}
                           >
-                            {capturing ? "Capturing screen..." : "Capture Screen"}
+                            {capturing ? "Capturing screen…" : "Capture screen"}
                           </div>
                           <div
                             className="text-[10.5px] truncate"
                             style={{ color: "var(--text-muted)" }}
                           >
-                            Attach a live desktop screenshot
+                            Attach a screenshot of your desktop
                           </div>
                         </div>
                       </button>
@@ -1151,7 +1151,7 @@ export default function Composer({
                         style={{ color: "var(--text-muted)" }}
                       >
                         <Key size={12} className="accent-text" />
-                        <span>Manage API Keys &amp; Local Runtimes</span>
+                        <span>Manage API keys and local models</span>
                       </button>
                     </div>
                   </motion.div>

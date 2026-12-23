@@ -210,7 +210,7 @@ export default function CodeInspector({
               />
             </div>
             <p className="mt-2 text-[11px] text-zinc-500">
-              Use <code className="font-mono">/goal</code> or <code className="font-mono">/plan</code> in chat — Gizmo updates this checklist live as it edits and tests.
+              Use <code className="font-mono">/goal</code> or <code className="font-mono">/plan</code> to track Gizmo&apos;s progress here.
             </p>
           </div>
 
@@ -249,7 +249,7 @@ export default function CodeInspector({
           {recentEdits?.length > 0 && (
             <div className="border-t border-white/[0.06] pt-2.5 space-y-1">
               <div className="text-[10px] font-mono uppercase text-zinc-500">
-                Recent AI File Edits
+                Recent file edits
               </div>
               {recentEdits.slice(0, 4).map((ed, i) => (
                 <div
@@ -304,7 +304,7 @@ export default function CodeInspector({
         !workspacePath ? (
           <div className="flex flex-1 flex-col items-center justify-center p-6 text-center">
             <FolderOpen size={26} className="text-zinc-600 mb-2" />
-            <div className="text-[12.5px] text-zinc-400">Open a folder to browse &amp; edit files.</div>
+            <div className="text-[12.5px] text-zinc-400">Open a folder to browse and edit files.</div>
             <button
               type="button"
               onClick={onPickWorkspace}

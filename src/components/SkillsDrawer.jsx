@@ -392,7 +392,7 @@ export default function SkillsDrawer({
                     onChange={(e) =>
                       setEditing({ ...editing, description: e.target.value })
                     }
-                    placeholder="What this skill specializes in..."
+                    placeholder="What does this skill do?"
                     className="gizmo-input w-full rounded-lg px-3 py-2 text-[12.5px]"
                   />
                 </div>
@@ -411,7 +411,7 @@ export default function SkillsDrawer({
                     onChange={(e) =>
                       setEditing({ ...editing, instructions: e.target.value })
                     }
-                    placeholder="Write step-by-step instructions, checklists, or constraints Gizmo should follow when this skill is enabled..."
+                    placeholder="Add instructions, steps, and constraints for Gizmo..."
                     className="gizmo-input w-full resize-none rounded-lg p-3 font-mono text-[12px] leading-relaxed"
                   />
                 </div>
@@ -778,7 +778,7 @@ export default function SkillsDrawer({
                     color: "var(--text-faint)",
                   }}
                 >
-                  <span>Enabled skills are matched to each request. Gizmo can also read a skill on demand.</span>
+                  <span>Enabled skills match requests. You can also ask Gizmo to use one.</span>
                   <span className="font-mono">{activeCount} on</span>
                 </div>
               </>

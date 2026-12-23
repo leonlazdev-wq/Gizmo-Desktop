@@ -349,7 +349,7 @@ test("Skydive command bars no longer expose separate Act, Guide, or Draw modes",
   const panel = fs.readFileSync(new URL("../src/components/SkydivePanel.jsx", import.meta.url), "utf8");
   assert.doesNotMatch(hud, /mode-chip|data-mode="(?:act|guide|draw)"/);
   assert.doesNotMatch(panel, /EXEC_MODES|Execution Mode Selector/);
-  assert.match(panel, /One Skydive mode: Gizmo can look, guide, draw, and act/);
+  assert.match(panel, /Guide, draw, and act on your screen in one mode/);
 });
 
 test("portal restore tokens are encrypted in the secrets vault and can be cleared", () => {

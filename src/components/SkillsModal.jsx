@@ -241,7 +241,7 @@ export default function SkillsModal({ skills, onClose, onToggle, onSave, onDelet
                     type="text"
                     value={editing.description}
                     onChange={(e) => setEditing({ ...editing, description: e.target.value })}
-                    placeholder="What this skill specializes in..."
+                    placeholder="What does this skill do?"
                     className="w-full rounded-lg border border-white/[0.09] bg-black/40 px-3 py-2 text-[12.5px] text-zinc-100 focus:border-white/[0.22] focus:outline-none"
                   />
                 </div>
@@ -255,7 +255,7 @@ export default function SkillsModal({ skills, onClose, onToggle, onSave, onDelet
                     rows={8}
                     value={editing.instructions}
                     onChange={(e) => setEditing({ ...editing, instructions: e.target.value })}
-                    placeholder="Write step-by-step instructions, checklists, or constraints Gizmo should follow when this skill is enabled..."
+                    placeholder="Add instructions, steps, and constraints for Gizmo..."
                     className="w-full resize-none rounded-lg border border-white/[0.09] bg-black/40 p-3 font-mono text-[12px] leading-relaxed text-zinc-200 focus:border-white/[0.22] focus:outline-none"
                   />
                 </div>
@@ -282,11 +282,11 @@ export default function SkillsModal({ skills, onClose, onToggle, onSave, onDelet
               <div className="flex flex-1 flex-col items-center justify-center text-center px-4">
                 <Sparkle size={28} weight="duotone" className="text-zinc-600 mb-3" />
                 <div className="text-[13.5px] font-medium text-zinc-200">
-                  Build Custom Skills
+                  Create a custom skill
                 </div>
                 <p className="mt-1.5 text-[12px] text-zinc-500 max-w-[30ch] leading-relaxed">
-                  Custom skills are saved as portable <code className="font-mono">SKILL.md</code> files in{" "}
-                  <code className="font-mono">~/.gizmo-desktop/skills/</code> and injected whenever enabled.
+                  Custom skills are saved as <code className="font-mono">SKILL.md</code> files in{" "}
+                  <code className="font-mono">~/.gizmo-desktop/skills/</code> and used when enabled.
                 </p>
                 <button
                   type="button"

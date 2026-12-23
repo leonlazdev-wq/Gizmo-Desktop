@@ -43,7 +43,7 @@ export default function CommandPalette({
     () => [
       {
         id: "mode-code",
-        label: "Switch to Code Mode",
+        label: "Switch to Code",
         group: "Modes",
         hint: activeMode === "code" ? "Active" : "Ctrl+1",
         icon: Code,
@@ -51,7 +51,7 @@ export default function CommandPalette({
       },
       {
         id: "mode-work",
-        label: "Switch to Work Mode",
+        label: "Switch to Work",
         group: "Modes",
         hint: activeMode === "work" ? "Active" : "Ctrl+2",
         icon: Briefcase,
@@ -91,7 +91,7 @@ export default function CommandPalette({
       },
       {
         id: "open-skills",
-        label: "Open Skills",
+        label: "Open skills",
         group: "Workspace",
         hint: state?.activeSkillsCount > 0 ? `${state.activeSkillsCount} active` : "Drawer",
         icon: Sparkle,
@@ -99,7 +99,7 @@ export default function CommandPalette({
       },
       {
         id: "new-thread",
-        label: "New Conversation Thread",
+        label: "New chat",
         group: "Workspace",
         hint: "Ctrl+N",
         icon: Plus,
@@ -107,7 +107,7 @@ export default function CommandPalette({
       },
       {
         id: "open-repo",
-        label: "Open Project Folder / Git Repo",
+        label: "Open project folder",
         group: "Workspace",
         hint: "Code",
         icon: FolderOpen,
@@ -117,7 +117,7 @@ export default function CommandPalette({
         ? [
             {
               id: "attach-files",
-              label: "Attach Files to Message",
+              label: "Attach files",
               group: "Workspace",
               hint: "Context",
               icon: Paperclip,
@@ -129,7 +129,7 @@ export default function CommandPalette({
         ? [
             {
               id: "capture-screen",
-              label: "Capture Screen Context",
+              label: "Capture screen",
               group: "Workspace",
               hint: "Screenshot",
               icon: Monitor,
@@ -148,7 +148,7 @@ export default function CommandPalette({
       },
       {
         id: "open-login",
-        label: isSignedIn ? "Account & Sign Out" : "Sign In / Account",
+        label: isSignedIn ? "Account and sign out" : "Sign in",
         group: "Navigation",
         hint: isSignedIn ? state?.username || "Signed in" : "Gizmo",
         icon: isSignedIn ? UserCircle : SignIn,
@@ -164,7 +164,7 @@ export default function CommandPalette({
       },
       {
         id: "effort-low",
-        label: "Set Effort Level: Low",
+        label: "Set effort: Low",
         group: "Effort",
         hint: "Effort",
         icon: Lightning,
@@ -172,7 +172,7 @@ export default function CommandPalette({
       },
       {
         id: "effort-med",
-        label: "Set Effort Level: Medium",
+        label: "Set effort: Medium",
         group: "Effort",
         hint: "Effort",
         icon: Lightning,
@@ -180,7 +180,7 @@ export default function CommandPalette({
       },
       {
         id: "effort-high",
-        label: "Set Effort Level: High",
+        label: "Set effort: High",
         group: "Effort",
         hint: "Effort",
         icon: Lightning,
@@ -188,7 +188,7 @@ export default function CommandPalette({
       },
       {
         id: "effort-max",
-        label: "Set Effort Level: Max",
+        label: "Set effort: Max",
         group: "Effort",
         hint: "Effort",
         icon: Lightning,
@@ -196,7 +196,7 @@ export default function CommandPalette({
       },
       {
         id: "speed-fast",
-        label: "Set Agent Typing Speed: Fast (Instant)",
+        label: "Typing speed: Fast",
         group: "Agent",
         hint: "Speed",
         icon: Lightning,
@@ -204,7 +204,7 @@ export default function CommandPalette({
       },
       {
         id: "speed-human",
-        label: "Set Agent Typing Speed: Human (Paced)",
+        label: "Typing speed: Human-paced",
         group: "Agent",
         hint: "Speed",
         icon: Keyboard,
@@ -294,7 +294,7 @@ export default function CommandPalette({
                   setSelectedIdx(0);
                 }}
                 onKeyDown={handleKeyDown}
-                placeholder="Jump to Code/Work, Skydive, Goal Mode, Skills, Account..."
+                placeholder="Search commands and features..."
                 className="flex-1 bg-transparent text-[13.5px] focus:outline-none"
                 style={{ color: "var(--text-main)" }}
               />

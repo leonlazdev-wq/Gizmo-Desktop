@@ -25,7 +25,7 @@ import {
 } from "@phosphor-icons/react";
 
 const QUICK_TOOLS = [
-  { id: "web_search", label: "Web Search", icon: MagnifyingGlass, argKey: "query", placeholder: "Search the live web..." },
+  { id: "web_search", label: "Web search", icon: MagnifyingGlass, argKey: "query", placeholder: "Search the web..." },
   { id: "calculator", label: "Calculator", icon: Calculator, argKey: "expression", placeholder: "e.g. sqrt(144) * 3.14159" },
   { id: "weather", label: "Weather", icon: CloudSun, argKey: "location", placeholder: "e.g. Stockholm" },
   { id: "wikipedia", label: "Wikipedia", icon: BookOpen, argKey: "query", placeholder: "e.g. Quantum computing" },
@@ -37,7 +37,7 @@ const WEB_APPS = [
   { label: "Video Studio", desc: "LTX & MiniMax H3 video", icon: VideoCamera },
   { label: "Music & Audio", desc: "Music gen, TTS & voices", icon: MusicNotes },
   { label: "3D Model Studio", desc: "Text-to-3D GLB generator", icon: Cube },
-  { label: "Game Studio", desc: "Build & play HTML5 games", icon: GameController },
+  { label: "Game Studio", desc: "Create and play HTML5 games", icon: GameController },
   { label: "Study Workspace", desc: "Flashcards, quizzes & notes", icon: GraduationCap },
   { label: "Calendar & Meetings", desc: "Google Workspace & briefs", icon: CalendarBlank },
   { label: "Files & Gallery", desc: "Documents & media vault", icon: FolderSimple },
@@ -61,7 +61,7 @@ export default function GizmoHubPanel({ settings }) {
   const openWebApp = async () => {
     try {
       const result = await window.gizmo?.openGizmoWebApp?.(serverBase);
-      setWebAppStatus(result?.ok ? "Gizmo Web App opened." : result?.error || "Could not open Gizmo.");
+      setWebAppStatus(result?.ok ? "Gizmo Web opened." : result?.error || "Could not open Gizmo.");
     } catch (error) {
       setWebAppStatus(error?.message || "Could not open Gizmo.");
     }
@@ -107,7 +107,7 @@ export default function GizmoHubPanel({ settings }) {
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] bg-[#101319] px-5 py-2.5">
         <div className="flex flex-wrap items-center gap-1.5">
           {[
-            { id: "webapp", label: "Live Gizmo Web App", icon: SquaresFour },
+            { id: "webapp", label: "Gizmo Web", icon: SquaresFour },
             { id: "launcher", label: "All Studios", icon: Image },
             { id: "tools", label: "Desktop Tools", icon: Wrench },
             { id: "memory", label: "Memory Bank", icon: Brain },
@@ -143,7 +143,7 @@ export default function GizmoHubPanel({ settings }) {
               className="flex items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 text-[11.5px] text-slate-300 hover:bg-white/[0.07]"
             >
               <ArrowSquareOut size={13} />
-              Open / Focus
+              Open Gizmo Web
             </button>
           )}
           <button
@@ -152,7 +152,7 @@ export default function GizmoHubPanel({ settings }) {
             className="flex items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 text-[11.5px] text-slate-300 hover:bg-white/[0.07]"
           >
             <ArrowSquareOut size={13} />
-            Open External
+            Open in browser
           </button>
         </div>
       </div>
@@ -164,16 +164,16 @@ export default function GizmoHubPanel({ settings }) {
             <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-cyan-400/10 text-cyan-300">
               <SquaresFour size={24} weight="duotone" />
             </div>
-            <h2 className="text-lg font-semibold text-slate-100">Open the full Gizmo Web App</h2>
+            <h2 className="text-lg font-semibold text-slate-100">Open Gizmo Web</h2>
             <p className="mt-2 text-[13px] leading-6 text-slate-400">
-              Gizmo blocks being framed inside other sites. Open it in its protected desktop window to use the web tools and sign in. The sign-in session is kept for future launches.
+              This panel can&apos;t display Gizmo Web. Open it in the protected desktop window to sign in and use web tools. Your session is saved for next time.
             </p>
             <button
               type="button"
               onClick={openWebApp}
               className="mt-5 rounded-xl accent-bg px-5 py-2.5 text-[13px] font-semibold text-slate-950 hover:brightness-110"
             >
-              Open Gizmo Web App
+              Open Gizmo Web
             </button>
             {webAppStatus && <p className="mt-3 text-[11px] text-slate-500" role="status">{webAppStatus}</p>}
           </div>
@@ -185,9 +185,9 @@ export default function GizmoHubPanel({ settings }) {
         <div className="flex-1 overflow-y-auto p-6">
           <div className="mx-auto max-w-4xl space-y-5">
             <div>
-              <h2 className="text-lg font-semibold tracking-tight">Every Gizmo Studio in One Place</h2>
+              <h2 className="text-lg font-semibold tracking-tight">Gizmo Studios</h2>
               <p className="text-[13px] text-slate-400">
-                Open a studio through your saved Gizmo Web App sign-in session.
+                Open a studio with your saved Gizmo Web session.
               </p>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -221,9 +221,9 @@ export default function GizmoHubPanel({ settings }) {
         <div className="flex-1 overflow-y-auto p-6">
           <div className="mx-auto max-w-4xl space-y-5">
             <div>
-              <h2 className="text-base font-semibold">Gizmo Local &amp; Web Tools</h2>
+              <h2 className="text-base font-semibold">Local and web tools</h2>
               <p className="text-[12.5px] text-slate-400">
-                Available automatically to Gizmo in Code Mode &amp; Work Mode — or run any tool directly below.
+                Use these in Code and Work, or run one here.
               </p>
             </div>
 
@@ -275,7 +275,7 @@ export default function GizmoHubPanel({ settings }) {
                 className="flex items-center gap-1.5 rounded-lg accent-bg px-4 py-2 text-[12.5px] font-semibold text-slate-950 hover:brightness-110 disabled:opacity-40"
               >
                 <Play size={13} weight="fill" />
-                {toolBusy ? "Running..." : "Run Tool"}
+                {toolBusy ? "Running…" : "Run"}
               </button>
             </form>
 
@@ -300,7 +300,7 @@ export default function GizmoHubPanel({ settings }) {
               <div>
                 <h2 className="text-base font-semibold">Gizmo Memory Bank</h2>
                 <p className="text-[12.5px] text-slate-400">
-                  Saved locally in <code className="font-mono">~/.gizmo-desktop/memory.json</code> and synced with your Gizmo Server when signed in.
+                  Saved on this PC and synced with Gizmo Server when you sign in.
                 </p>
               </div>
               <button
@@ -317,7 +317,7 @@ export default function GizmoHubPanel({ settings }) {
                 type="text"
                 value={newFact}
                 onChange={(e) => setNewFact(e.target.value)}
-                placeholder="Remember a preference, project detail, or workflow note..."
+                placeholder="Save a preference, project detail, or workflow note..."
                 className="flex-1 rounded-xl border border-white/[0.09] bg-[#141820] px-3.5 py-2 text-[13px] text-slate-100 placeholder:text-slate-500 focus:border-white/[0.2] focus:outline-none"
               />
               <button
@@ -337,7 +337,7 @@ export default function GizmoHubPanel({ settings }) {
                 setMemSearch(e.target.value);
                 loadMemories(e.target.value);
               }}
-              placeholder="Filter memories..."
+              placeholder="Search memories..."
               className="w-full rounded-lg border border-white/[0.07] bg-black/30 px-3 py-1.5 text-[12px] text-slate-300 placeholder:text-slate-500 focus:outline-none"
             />
 
